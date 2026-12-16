@@ -9,6 +9,8 @@ npm install
 cp .env.example .env.local   # вписать URL и anon key из Supabase
 npm run dev                  # http://localhost:5173
 npm test                     # тесты фронта + схемы БД (PGlite, Docker не нужен)
+npx playwright install chromium   # один раз
+npm run e2e                  # E2E в браузере (телефон + компьютер), база подменена — реальную не трогает
 npm run build
 ```
 
@@ -26,7 +28,13 @@ Cloudflare → Workers & Pages → Create application → From Git repository �
 
 Каждый push в `main` обновляет сайт сам.
 
+## Telegram-уведомления
+Новая онлайн-запись / отмена клиентом → сообщение в Telegram-группу салона с кнопкой «Написать в WhatsApp».
+Настройка один раз — по шагам в `supabase/telegram-setup.sql` (бот в @BotFather, chat_id группы, Edge Function `notify-telegram` без Verify JWT, секреты `TELEGRAM_BOT_TOKEN` и `NOTIFY_SECRET`, pg_cron раз в минуту).
+
 ## Автозадачи GitHub (работают на серверах GitHub, компьютер не нужен)
+- `.github/workflows/ci.yml` — на каждый push: lint, типы, тесты, сборка, E2E. Красный — не выкладывать.
+- `.github/workflows/uptime.yml` — каждые 15 минут сайт и база отвечают; если нет — письмо от GitHub. Если 60 дней не было коммитов, GitHub отключает расписание — включить снова во вкладке Actions.
 - `.github/workflows/keepalive.yml` — каждый день запрос к базе, чтобы Supabase Free не уходил на паузу.
 - `.github/workflows/backup.yml` — каждую ночь копия базы (`pg_dump`, схема `public`), зашифрованная паролем; хранится 30 дней во вкладке Actions → Supabase backup → запуск → Artifacts.
 

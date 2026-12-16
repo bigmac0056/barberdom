@@ -52,6 +52,7 @@ barber-booking/
 13. Новые SQL-функции админки: проверка роли внутри (`is_manager` / `my_employee_id`), `revoke ... from public, anon`, тест в `web/db-tests/`.
 14. Новая таблица: в Supabase anon/authenticated получают права на неё по умолчанию — сразу `revoke all ... from anon, authenticated` и выдать только нужное.
 15. Edge Functions — один файл без внешних импортов (пользователь вставляет его в редактор Supabase); логика экспортируется и тестируется в `web/db-tests/` с подменённым `fetch`. Токены (Telegram и др.) — только в Secrets Supabase.
+16. Агент не вводит пароли пользователя и не удаляет данные в проде — это делает пользователь (SQL Editor). Проверки на проде — через публичный API с тестовыми именами `TEST …`, потом пользователь запускает `supabase/cleanup-test-data.sql`.
 
 ## Рабочий цикл агента
 1. Прочитать PROGRESS.md → взять задачу из «Следующее».
