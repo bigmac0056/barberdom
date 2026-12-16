@@ -1,0 +1,11 @@
+// Cloudflare Workers: раздаёт собранный сайт из dist/ (без серверного кода).
+// Неизвестные пути (/admin, /b/…) отдают index.html — маршрутизация в React.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "barberdom",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+}

@@ -17,9 +17,14 @@ npm run build
 2. SQL Editor → вставить целиком `supabase/setup-all.sql` (= все миграции + seed) → Run.
 3. Project Settings → API Keys → скопировать `Project URL` и publishable key (`sb_publishable_…`) или legacy `anon` key в `web/.env.local`.
 
-## Деплой (Cloudflare Pages)
-Build command: `npm run build`, root directory: `web`, output: `dist`.
-Переменные окружения: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.
+## Деплой (Cloudflare Workers, статический сайт)
+Cloudflare → Workers & Pages → Create application → From Git repository → Connect GitHub → `barberdom`.
+- Root directory / Path: `web`
+- Build command: `npm run build`
+- Deploy command: `npx wrangler deploy` (настройки в `web/wrangler.jsonc`, SPA-режим)
+- Build variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `NODE_VERSION=22`
+
+Каждый push в `main` обновляет сайт сам.
 
 ## Автозадачи GitHub (работают на серверах GitHub, компьютер не нужен)
 - `.github/workflows/keepalive.yml` — каждый день запрос к базе, чтобы Supabase Free не уходил на паузу.
