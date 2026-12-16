@@ -35,13 +35,13 @@ _Обновлено: 2026-12-16_
 - [x] 2026-12-16 — Всего 49 тестов зелёные
 - [x] 2026-12-16 — Миграция 002 применена в Supabase. `web/scripts/race-check.mjs` на реальной БД: 20 одновременных записей к Адилю → 1 успех / 19 SLOT_TAKEN; «любой мастер» → 2 успеха / 18 SLOT_TAKEN. Тестовые записи отменены; в `clients` остался «RACE TEST» (+77000000001/2) — удалить вручную
 - [x] 2026-12-16 — Проект перенесён в `~/Desktop/barberdom` и загружен в GitHub `bigmac0056/barberdom` (публичный; `.env.local` не загружается). GitHub Actions: `keepalive.yml` (ежедневный запрос, чтобы Supabase Free не засыпал), `backup.yml` (ежедневный зашифрованный `pg_dump` схемы public, артефакт 30 дней). Описание секретов — в README
-- [x] 2026-12-16 — Сайт выложен на Cloudflare Workers (static assets, `web/wrangler.jsonc`, SPA): https://barberdom.elubajernar291.workers.dev — автосборка из `main`. Проверено: услуги из БД, шаг выбора мастера, `/admin` (вход), прямые ссылки `/b/…`, ошибок в консоли нет. Бэкап: первый запуск успешен (артефакт 9,5 КБ)
+- [x] 2026-12-16 — Сайт выложен на Cloudflare Workers (static assets, `web/wrangler.jsonc`, SPA): https://barberdom.barberdom-pvl.workers.dev — автосборка из `main`. Проверено: услуги из БД, шаг выбора мастера, `/admin` (вход), прямые ссылки `/b/…`, ошибок в консоли нет. Бэкап: первый запуск успешен (артефакт 9,5 КБ)
 
 ## Следующее
 0. ✅ Секреты GitHub добавлены, бэкап и keep-alive работают
 1. Пользователь: аккаунты Адилю и Сергею, когда понадобятся (можно через «+»-адрес своей почты), выдать доступ через `supabase/admin-setup.sql`
 2. Пользователь: выполнить `supabase/cleanup-test-data.sql` в SQL Editor (удалит RACE TEST / TEST-клиентов и их записи)
-3. Сменить поддомен workers.dev на нейтральный (сейчас в адресе имя аккаунта); в Supabase → Authentication → URL Configuration → Site URL = адрес сайта; показать Адилю с телефона
+3. ✅ Поддомен `barberdom-pvl`. В Supabase → Authentication → URL Configuration → Site URL = адрес сайта; показать Адилю с телефона
 4. Неделя 7: редактор графика мастеров, выходные/отпуска (time_off), клиенты, статистика
 5. Переименовать проект в Supabase в `barberdom` — по желанию
 6. Уточнить у Адиля: длительности услуг, график Сергея, вычитать казахский перевод
