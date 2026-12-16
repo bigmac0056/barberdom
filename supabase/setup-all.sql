@@ -1,0 +1,787 @@
+-- СГЕНЕРИРОВАНО build-setup.sh из migrations/*.sql + seed.sql — не редактировать вручную.
+-- Для НОВОГО пустого проекта: вставить целиком в Supabase → SQL Editor → Run.
+
+-- ===== migrations/20261216000001_init.sql =====
+-- =====================================================================
+-- BarberDom MVP — схема БД (SPEC.md §3)
+-- Все времена timestamptz (UTC). Таймзона салона — shops.timezone.
+-- Деньги — integer, тенге.
+-- =====================================================================
+
+create extension if not exists btree_gist;
+
+-- ---------------------------------------------------------------------
+-- Салон
+-- ---------------------------------------------------------------------
+create table public.shops (
+  id                 uuid primary key default gen_random_uuid(),
+  name               text not null,
+  slug               text not null unique,
+  phone              text,
+  address            text,
+  timezone           text not null default 'Asia/Almaty',
+  slot_step_min      int  not null default 30 check (slot_step_min in (10, 15, 20, 30, 60)),
+  min_lead_min       int  not null default 30 check (min_lead_min >= 0),
+  max_days_ahead     int  not null default 14 check (max_days_ahead between 1 and 90),
+  cancel_before_min  int  not null default 60 check (cancel_before_min >= 0),
+  telegram_chat_id   text,
+  created_at         timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------
+-- Мастера
+-- ---------------------------------------------------------------------
+create table public.employees (
+  id          uuid primary key default gen_random_uuid(),
+  shop_id     uuid not null references public.shops(id) on delete cascade,
+  name        text not null,
+  photo_url   text,
+  bio_ru      text,
+  bio_kz      text,
+  is_active   boolean not null default true,
+  sort_order  int not null default 0,
+  created_at  timestamptz not null default now()
+);
+create index employees_shop_idx on public.employees (shop_id);
+
+-- ---------------------------------------------------------------------
+-- Доступ в админку (связь auth.users ↔ салон ↔ роль)
+-- ---------------------------------------------------------------------
+create table public.staff_users (
+  user_id      uuid primary key references auth.users(id) on delete cascade,
+  shop_id      uuid not null references public.shops(id) on delete cascade,
+  role         text not null check (role in ('owner', 'admin', 'barber')),
+  employee_id  uuid references public.employees(id) on delete set null,
+  created_at   timestamptz not null default now(),
+  check (role <> 'barber' or employee_id is not null)
+);
+
+-- ---------------------------------------------------------------------
+-- Услуги
+-- ---------------------------------------------------------------------
+create table public.services (
+  id            uuid primary key default gen_random_uuid(),
+  shop_id       uuid not null references public.shops(id) on delete cascade,
+  name_ru       text not null,
+  name_kz       text not null,
+  duration_min  int  not null check (duration_min > 0 and duration_min <= 480),
+  price         int  not null check (price >= 0),
+  is_active     boolean not null default true,
+  sort_order    int not null default 0,
+  created_at    timestamptz not null default now()
+);
+create index services_shop_idx on public.services (shop_id);
+
+-- Кто какие услуги делает (M:N), опционально своя цена/длительность
+create table public.employee_services (
+  employee_id           uuid not null references public.employees(id) on delete cascade,
+  service_id            uuid not null references public.services(id) on delete cascade,
+  price_override        int check (price_override >= 0),
+  duration_override_min int check (duration_override_min > 0),
+  primary key (employee_id, service_id)
+);
+
+-- ---------------------------------------------------------------------
+-- График: недельный шаблон. Смена может переходить через полночь:
+-- end_time <= start_time ⇒ конец на следующий календарный день.
+-- weekday — ISO: 1 = пн … 7 = вс (день НАЧАЛА смены).
+-- ---------------------------------------------------------------------
+create table public.working_hours (
+  id           uuid primary key default gen_random_uuid(),
+  employee_id  uuid not null references public.employees(id) on delete cascade,
+  weekday      smallint not null check (weekday between 1 and 7),
+  start_time   time not null,
+  end_time     time not null,
+  check (end_time <> start_time)
+);
+create index working_hours_emp_idx on public.working_hours (employee_id, weekday);
+
+-- Исключения: отпуск, больничный, перерыв, ранний уход
+create table public.time_off (
+  id           uuid primary key default gen_random_uuid(),
+  employee_id  uuid not null references public.employees(id) on delete cascade,
+  starts_at    timestamptz not null,
+  ends_at      timestamptz not null,
+  reason       text,
+  created_at   timestamptz not null default now(),
+  check (ends_at > starts_at)
+);
+create index time_off_emp_idx on public.time_off (employee_id, starts_at);
+
+-- ---------------------------------------------------------------------
+-- Клиенты (без регистрации; ключ — телефон в E.164)
+-- ---------------------------------------------------------------------
+create table public.clients (
+  id          uuid primary key default gen_random_uuid(),
+  shop_id     uuid not null references public.shops(id) on delete cascade,
+  phone       text not null check (phone ~ '^\+[1-9][0-9]{7,14}$'),
+  name        text not null,
+  notes       text,
+  created_at  timestamptz not null default now(),
+  unique (shop_id, phone)
+);
+
+-- ---------------------------------------------------------------------
+-- Записи
+-- ---------------------------------------------------------------------
+create table public.appointments (
+  id                uuid primary key default gen_random_uuid(),
+  shop_id           uuid not null references public.shops(id) on delete cascade,
+  employee_id       uuid not null references public.employees(id),
+  service_id        uuid not null references public.services(id),
+  client_id         uuid not null references public.clients(id),
+  starts_at         timestamptz not null,
+  ends_at           timestamptz not null,
+  price             int not null check (price >= 0),
+  status            text not null default 'booked'
+                    check (status in ('booked', 'completed', 'no_show', 'cancelled')),
+  source            text not null default 'online' check (source in ('online', 'admin')),
+  cancel_token      uuid not null default gen_random_uuid() unique,
+  comment           text,
+  reminder_sent_at  timestamptz,
+  created_at        timestamptz not null default now(),
+  cancelled_at      timestamptz,
+  check (ends_at > starts_at),
+
+  -- ГЛАВНАЯ ЗАЩИТА ОТ ДВОЙНОЙ ЗАПИСИ: у одного мастера не может быть
+  -- двух пересекающихся активных записей. Отмена освобождает время.
+  constraint appointments_no_overlap exclude using gist (
+    employee_id with =,
+    tstzrange(starts_at, ends_at, '[)') with &&
+  ) where (status in ('booked', 'completed'))
+);
+create index appointments_emp_time_idx on public.appointments (employee_id, starts_at);
+create index appointments_shop_time_idx on public.appointments (shop_id, starts_at);
+create index appointments_client_idx on public.appointments (client_id);
+
+-- =====================================================================
+-- Хелперы для RLS
+-- =====================================================================
+create or replace function public.staff_role(p_shop uuid)
+returns text language sql stable security definer set search_path = public as $$
+  select role from public.staff_users where user_id = auth.uid() and shop_id = p_shop
+$$;
+
+create or replace function public.is_manager(p_shop uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(public.staff_role(p_shop) in ('owner', 'admin'), false)
+$$;
+
+create or replace function public.is_staff(p_shop uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.staff_role(p_shop) is not null
+$$;
+
+create or replace function public.my_employee_id()
+returns uuid language sql stable security definer set search_path = public as $$
+  select employee_id from public.staff_users where user_id = auth.uid()
+$$;
+
+create or replace function public.employee_shop(p_employee uuid)
+returns uuid language sql stable security definer set search_path = public as $$
+  select shop_id from public.employees where id = p_employee
+$$;
+
+-- =====================================================================
+-- RLS: anon видит только справочники; клиентские действия — через RPC
+-- (неделя 2). Owner/admin — всё в своём салоне. Barber — только своё.
+-- =====================================================================
+alter table public.shops             enable row level security;
+alter table public.employees         enable row level security;
+alter table public.staff_users       enable row level security;
+alter table public.services          enable row level security;
+alter table public.employee_services enable row level security;
+alter table public.working_hours     enable row level security;
+alter table public.time_off          enable row level security;
+alter table public.clients           enable row level security;
+alter table public.appointments      enable row level security;
+
+-- shops
+create policy shops_public_read on public.shops for select using (true);
+create policy shops_manager_update on public.shops for update
+  using (public.is_manager(id)) with check (public.is_manager(id));
+
+-- employees
+create policy employees_public_read on public.employees for select
+  using (is_active or public.is_staff(shop_id));
+create policy employees_manager_write on public.employees for all
+  using (public.is_manager(shop_id)) with check (public.is_manager(shop_id));
+
+-- services
+create policy services_public_read on public.services for select
+  using (is_active or public.is_staff(shop_id));
+create policy services_manager_write on public.services for all
+  using (public.is_manager(shop_id)) with check (public.is_manager(shop_id));
+
+-- employee_services
+create policy emp_services_public_read on public.employee_services for select using (true);
+create policy emp_services_manager_write on public.employee_services for all
+  using (public.is_manager(public.employee_shop(employee_id)))
+  with check (public.is_manager(public.employee_shop(employee_id)));
+
+-- working_hours: публичные (нужны для показа «работает сегодня»), правит manager
+create policy working_hours_public_read on public.working_hours for select using (true);
+create policy working_hours_manager_write on public.working_hours for all
+  using (public.is_manager(public.employee_shop(employee_id)))
+  with check (public.is_manager(public.employee_shop(employee_id)));
+
+-- time_off: видит персонал; manager — всем, barber — себе
+create policy time_off_staff_read on public.time_off for select
+  using (public.is_staff(public.employee_shop(employee_id)));
+create policy time_off_write on public.time_off for all
+  using (public.is_manager(public.employee_shop(employee_id)) or employee_id = public.my_employee_id())
+  with check (public.is_manager(public.employee_shop(employee_id)) or employee_id = public.my_employee_id());
+
+-- staff_users: каждый видит себя, owner управляет всеми
+create policy staff_self_read on public.staff_users for select
+  using (user_id = auth.uid() or public.staff_role(shop_id) = 'owner');
+create policy staff_owner_write on public.staff_users for all
+  using (public.staff_role(shop_id) = 'owner') with check (public.staff_role(shop_id) = 'owner');
+
+-- clients: читает персонал салона, пишет manager
+create policy clients_staff_read on public.clients for select using (public.is_staff(shop_id));
+create policy clients_manager_write on public.clients for all
+  using (public.is_manager(shop_id)) with check (public.is_manager(shop_id));
+
+-- appointments: manager — всё; barber — читать и менять статус своих
+create policy appointments_manager_all on public.appointments for all
+  using (public.is_manager(shop_id)) with check (public.is_manager(shop_id));
+create policy appointments_barber_read on public.appointments for select
+  using (employee_id = public.my_employee_id());
+create policy appointments_barber_update on public.appointments for update
+  using (employee_id = public.my_employee_id())
+  with check (employee_id = public.my_employee_id());
+
+-- =====================================================================
+-- Права для ролей Data API (RLS всё равно ограничивает строки)
+-- =====================================================================
+grant usage on schema public to anon, authenticated;
+grant select on public.shops, public.employees, public.services,
+                public.employee_services, public.working_hours to anon;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant execute on function public.staff_role(uuid), public.is_manager(uuid), public.is_staff(uuid),
+                         public.my_employee_id(), public.employee_shop(uuid) to anon, authenticated;
+
+-- ===== migrations/20261216000002_booking_rpc.sql =====
+-- =====================================================================
+-- Неделя 2: логика записи (SPEC.md §5)
+--   _free_slots            — ядро: свободные окна мастера(ов) на рабочий день
+--   get_available_slots    — публичный: время на дату (для «любого» — список мастеров)
+--   get_available_dates    — публичный: какие дни вообще есть свободные
+--   create_booking         — публичный: атомарная запись
+--   get_booking_by_token   — публичный: данные записи по ссылке
+--   cancel_booking         — публичный: отмена клиентом
+-- Ошибки — exception с кодом в message: INVALID_INPUT, SLOT_TAKEN,
+-- LIMIT_REACHED, NOT_FOUND, NOT_CANCELLABLE, TOO_LATE.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- Нормализация телефона KZ/RU → E.164 (+7XXXXXXXXXX). null — если невалиден.
+-- ---------------------------------------------------------------------
+create or replace function public.normalize_phone(p_phone text)
+returns text language sql immutable as $$
+  select case
+    when d ~ '^[78][0-9]{10}$' then '+7' || substr(d, 2)
+    when d ~ '^[0-9]{10}$'     then '+7' || d
+    else null
+  end
+  from (select regexp_replace(coalesce(p_phone, ''), '[^0-9]', '', 'g') as d) x
+$$;
+
+-- ---------------------------------------------------------------------
+-- Ядро расчёта. p_date — РАБОЧИЙ день (смена 09:00–01:00 понедельника
+-- включает 00:00–01:00 вторника). p_now — для тестов.
+-- Слоты идут от начала смены с шагом shops.slot_step_min.
+-- ---------------------------------------------------------------------
+create or replace function public._free_slots(
+  p_service_id  uuid,
+  p_date        date,
+  p_employee_id uuid default null,
+  p_now         timestamptz default now()
+)
+returns table (employee_id uuid, starts_at timestamptz, ends_at timestamptz, price int)
+language sql stable security definer set search_path = public as $$
+  with svc as (
+    select s.id, s.shop_id, s.duration_min, s.price
+    from services s
+    where s.id = p_service_id and s.is_active
+  ),
+  shop as (
+    select sh.* from shops sh join svc on svc.shop_id = sh.id
+  ),
+  emp as (
+    select e.id,
+           coalesce(es.duration_override_min, svc.duration_min) as dur,
+           coalesce(es.price_override, svc.price)               as price
+    from svc
+    join employees e          on e.shop_id = svc.shop_id and e.is_active
+    join employee_services es on es.employee_id = e.id and es.service_id = svc.id
+    where p_employee_id is null or e.id = p_employee_id
+  ),
+  bounds as (
+    -- окно, в котором вообще можно записываться
+    select p_now + make_interval(mins => shop.min_lead_min) as earliest,
+           (p_now at time zone shop.timezone)::date             as today_local,
+           shop.max_days_ahead, shop.slot_step_min, shop.timezone
+    from shop
+  ),
+  shifts as (
+    select emp.id as employee_id, emp.dur, emp.price,
+           (p_date + wh.start_time) at time zone b.timezone as shift_start,
+           (p_date + wh.end_time
+              + case when wh.end_time <= wh.start_time then interval '1 day' else interval '0' end
+           ) at time zone b.timezone                          as shift_end,
+           b.slot_step_min, b.earliest
+    from emp
+    join working_hours wh on wh.employee_id = emp.id
+    cross join bounds b
+    where wh.weekday = extract(isodow from p_date)
+      and p_date between b.today_local - 1 and b.today_local + b.max_days_ahead
+  ),
+  candidates as (
+    select sh.employee_id, t as starts_at, t + make_interval(mins => sh.dur) as ends_at, sh.price, sh.earliest
+    from shifts sh
+    cross join lateral generate_series(
+      sh.shift_start,
+      sh.shift_end - make_interval(mins => sh.dur),
+      make_interval(mins => sh.slot_step_min)
+    ) as t
+  )
+  select c.employee_id, c.starts_at, c.ends_at, c.price
+  from candidates c
+  where c.starts_at >= c.earliest
+    and not exists (
+      select 1 from appointments a
+      where a.employee_id = c.employee_id
+        and a.status in ('booked', 'completed')
+        and tstzrange(a.starts_at, a.ends_at, '[)') && tstzrange(c.starts_at, c.ends_at, '[)')
+    )
+    and not exists (
+      select 1 from time_off o
+      where o.employee_id = c.employee_id
+        and tstzrange(o.starts_at, o.ends_at, '[)') && tstzrange(c.starts_at, c.ends_at, '[)')
+    )
+$$;
+
+-- ---------------------------------------------------------------------
+-- Публичный: свободное время на рабочий день.
+-- local_time — время в таймзоне салона ('HH24:MI'), is_night — после полуночи.
+-- ---------------------------------------------------------------------
+create or replace function public.get_available_slots(
+  p_service_id  uuid,
+  p_date        date,
+  p_employee_id uuid default null
+)
+returns table (starts_at timestamptz, local_time text, is_night boolean, employee_ids uuid[])
+language sql stable security definer set search_path = public as $$
+  select f.starts_at,
+         to_char(f.starts_at at time zone sh.timezone, 'HH24:MI'),
+         (f.starts_at at time zone sh.timezone)::date > p_date,
+         array_agg(f.employee_id order by e.sort_order, e.name)
+  from public._free_slots(p_service_id, p_date, p_employee_id) f
+  join employees e on e.id = f.employee_id
+  join shops sh    on sh.id = e.shop_id
+  group by f.starts_at, sh.timezone
+  order by f.starts_at
+$$;
+
+-- ---------------------------------------------------------------------
+-- Публичный: дни с количеством свободных слотов (от сегодня до max_days_ahead).
+-- ---------------------------------------------------------------------
+create or replace function public.get_available_dates(
+  p_service_id  uuid,
+  p_employee_id uuid default null
+)
+returns table (day date, slots int)
+language sql stable security definer set search_path = public as $$
+  with b as (
+    select (now() at time zone sh.timezone)::date as today, sh.max_days_ahead
+    from services s join shops sh on sh.id = s.shop_id
+    where s.id = p_service_id
+  )
+  select d::date,
+         (select count(distinct f.starts_at)::int
+            from public._free_slots(p_service_id, d::date, p_employee_id) f)
+  from b, generate_series(b.today, b.today + b.max_days_ahead, interval '1 day') d
+  order by 1
+$$;
+
+-- ---------------------------------------------------------------------
+-- Публичный: создать запись.
+-- p_employee_id = null → «любой мастер»: берём наименее загруженного в этот день.
+-- Финальная гарантия от гонок — exclusion constraint appointments_no_overlap.
+-- ---------------------------------------------------------------------
+create or replace function public.create_booking(
+  p_service_id  uuid,
+  p_starts_at   timestamptz,
+  p_name        text,
+  p_phone       text,
+  p_employee_id uuid    default null,
+  p_comment     text    default null
+)
+returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_shop    shops;
+  v_phone   text := public.normalize_phone(p_phone);
+  v_name    text := btrim(coalesce(p_name, ''));
+  v_client  uuid;
+  v_local   date;
+  v_cand    record;
+  v_appt    appointments;
+begin
+  select sh.* into v_shop
+  from services s join shops sh on sh.id = s.shop_id
+  where s.id = p_service_id and s.is_active;
+
+  if v_shop.id is null or v_phone is null or length(v_name) not between 1 and 60
+     or length(coalesce(p_comment, '')) > 300 then
+    raise exception 'INVALID_INPUT';
+  end if;
+
+  -- Антиспам: не больше 3 активных будущих записей на один телефон
+  if (select count(*) from appointments a join clients c on c.id = a.client_id
+      where c.shop_id = v_shop.id and c.phone = v_phone
+        and a.status = 'booked' and a.starts_at > now()) >= 3 then
+    raise exception 'LIMIT_REACHED';
+  end if;
+
+  v_local := (p_starts_at at time zone v_shop.timezone)::date;
+
+  insert into clients (shop_id, phone, name)
+  values (v_shop.id, v_phone, v_name)
+  on conflict (shop_id, phone) do update set name = excluded.name
+  returning id into v_client;
+
+  -- Кандидаты: этот рабочий день и предыдущий (ночные слоты после 00:00)
+  for v_cand in
+    select f.employee_id, f.starts_at, f.ends_at, f.price
+    from (
+      select * from public._free_slots(p_service_id, v_local, p_employee_id)
+      union all
+      select * from public._free_slots(p_service_id, v_local - 1, p_employee_id)
+    ) f
+    join employees e on e.id = f.employee_id
+    where f.starts_at = p_starts_at
+    order by (select count(*) from appointments a
+              where a.employee_id = f.employee_id and a.status = 'booked'
+                and (a.starts_at at time zone v_shop.timezone)::date = v_local),
+             e.sort_order
+  loop
+    begin
+      insert into appointments (shop_id, employee_id, service_id, client_id,
+                                starts_at, ends_at, price, source, comment)
+      values (v_shop.id, v_cand.employee_id, p_service_id, v_client,
+              v_cand.starts_at, v_cand.ends_at, v_cand.price, 'online', nullif(btrim(p_comment), ''))
+      returning * into v_appt;
+
+      return jsonb_build_object(
+        'appointment_id', v_appt.id,
+        'cancel_token',   v_appt.cancel_token,
+        'employee_id',    v_appt.employee_id,
+        'starts_at',      v_appt.starts_at,
+        'ends_at',        v_appt.ends_at,
+        'price',          v_appt.price
+      );
+    exception when exclusion_violation then
+      -- кто-то занял это время у этого мастера за долю секунды — пробуем следующего
+      null;
+    end;
+  end loop;
+
+  raise exception 'SLOT_TAKEN';
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- Публичный: запись по токену из ссылки /b/:token
+-- ---------------------------------------------------------------------
+create or replace function public.get_booking_by_token(p_token uuid)
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'id',              a.id,
+    'status',          a.status,
+    'starts_at',       a.starts_at,
+    'ends_at',         a.ends_at,
+    'price',           a.price,
+    'service_name_ru', s.name_ru,
+    'service_name_kz', s.name_kz,
+    'employee_name',   e.name,
+    'client_name',     c.name,
+    'timezone',        sh.timezone,
+    'can_cancel',      a.status = 'booked'
+                       and a.starts_at - make_interval(mins => sh.cancel_before_min) > now()
+  )
+  from appointments a
+  join services s  on s.id = a.service_id
+  join employees e on e.id = a.employee_id
+  join clients c   on c.id = a.client_id
+  join shops sh    on sh.id = a.shop_id
+  where a.cancel_token = p_token
+$$;
+
+-- ---------------------------------------------------------------------
+-- Публичный: отмена клиентом (не позже cancel_before_min до начала)
+-- ---------------------------------------------------------------------
+create or replace function public.cancel_booking(p_token uuid)
+returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_appt appointments;
+  v_before int;
+begin
+  select * into v_appt from appointments where cancel_token = p_token for update;
+  if v_appt.id is null then raise exception 'NOT_FOUND'; end if;
+
+  select cancel_before_min into v_before from shops where id = v_appt.shop_id;
+  if v_appt.status <> 'booked' then raise exception 'NOT_CANCELLABLE'; end if;
+  if v_appt.starts_at - make_interval(mins => v_before) <= now() then raise exception 'TOO_LATE'; end if;
+
+  update appointments set status = 'cancelled', cancelled_at = now() where id = v_appt.id;
+  return public.get_booking_by_token(p_token);
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- Права: ядро скрыто, публичные функции доступны всем
+-- ---------------------------------------------------------------------
+revoke execute on function public._free_slots(uuid, date, uuid, timestamptz) from public, anon, authenticated;
+grant execute on function
+  public.normalize_phone(text),
+  public.get_available_slots(uuid, date, uuid),
+  public.get_available_dates(uuid, uuid),
+  public.create_booking(uuid, timestamptz, text, text, uuid, text),
+  public.get_booking_by_token(uuid),
+  public.cancel_booking(uuid)
+to anon, authenticated;
+
+-- ===== migrations/20261217000003_admin_calendar.sql =====
+-- =====================================================================
+-- Неделя 5: админка — календарь и статусы
+-- 1) Персонал меняет в записи ТОЛЬКО статус / комментарий / отметку
+--    напоминания. Время, мастер, цена — только через RPC (неделя 6),
+--    чтобы мастер не мог «подвинуть» запись мимо проверок.
+-- 2) cancelled_at ставится автоматически при смене статуса.
+-- 3) Записи публикуются в Supabase Realtime (календарь обновляется сам).
+-- =====================================================================
+
+revoke update on public.appointments from authenticated;
+grant update (status, comment, reminder_sent_at) on public.appointments to authenticated;
+
+create or replace function public.tg_appointments_status()
+returns trigger language plpgsql as $$
+begin
+  if new.status = 'cancelled' and old.status <> 'cancelled' then
+    new.cancelled_at := now();
+  elsif new.status <> 'cancelled' then
+    new.cancelled_at := null;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists appointments_status on public.appointments;
+create trigger appointments_status
+  before update of status on public.appointments
+  for each row execute function public.tg_appointments_status();
+
+-- Realtime: только если публикация существует (в Supabase — да)
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables
+                     where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'appointments') then
+    alter publication supabase_realtime add table public.appointments;
+  end if;
+end;
+$$;
+
+-- ===== migrations/20261217000004_admin_booking.sql =====
+-- =====================================================================
+-- Неделя 6: действия администратора
+--   admin_create_booking  — ручная запись (звонок / пришёл с улицы)
+--   admin_move_booking    — перенос записи на другое время / к другому мастеру
+--   admin_create_employee — новый мастер сразу с графиком и всеми услугами
+-- Права: owner/admin — всё в своём салоне; barber — только к себе.
+-- Защита от пересечений — тот же exclusion constraint → 'SLOT_TAKEN'.
+-- Ручная запись НЕ ограничена сеткой, «за 30 мин» и лимитом на телефон:
+-- администратор видит ситуацию и решает сам.
+-- =====================================================================
+
+create or replace function public.admin_create_booking(
+  p_service_id  uuid,
+  p_employee_id uuid,
+  p_starts_at   timestamptz,
+  p_name        text,
+  p_phone       text,
+  p_comment     text default null
+)
+returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_shop   uuid;
+  v_dur    int;
+  v_price  int;
+  v_phone  text := public.normalize_phone(p_phone);
+  v_name   text := btrim(coalesce(p_name, ''));
+  v_client uuid;
+  v_appt   appointments;
+begin
+  select e.shop_id,
+         coalesce(es.duration_override_min, s.duration_min),
+         coalesce(es.price_override, s.price)
+    into v_shop, v_dur, v_price
+  from employees e
+  join services s on s.id = p_service_id and s.shop_id = e.shop_id
+  left join employee_services es on es.employee_id = e.id and es.service_id = s.id
+  where e.id = p_employee_id;
+
+  if v_shop is null then raise exception 'INVALID_INPUT'; end if;
+  if not (public.is_manager(v_shop) or p_employee_id = public.my_employee_id()) then
+    raise exception 'FORBIDDEN';
+  end if;
+  if v_phone is null or length(v_name) not between 1 and 60 or p_starts_at is null then
+    raise exception 'INVALID_INPUT';
+  end if;
+
+  insert into clients (shop_id, phone, name) values (v_shop, v_phone, v_name)
+  on conflict (shop_id, phone) do update set name = excluded.name
+  returning id into v_client;
+
+  begin
+    insert into appointments (shop_id, employee_id, service_id, client_id, starts_at, ends_at, price, source, comment)
+    values (v_shop, p_employee_id, p_service_id, v_client, p_starts_at,
+            p_starts_at + make_interval(mins => v_dur), v_price, 'admin', nullif(btrim(p_comment), ''))
+    returning * into v_appt;
+  exception when exclusion_violation then
+    raise exception 'SLOT_TAKEN';
+  end;
+
+  return jsonb_build_object('appointment_id', v_appt.id, 'cancel_token', v_appt.cancel_token);
+end;
+$$;
+
+create or replace function public.admin_move_booking(
+  p_appointment_id uuid,
+  p_starts_at      timestamptz,
+  p_employee_id    uuid default null
+)
+returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_appt appointments;
+  v_emp  uuid;
+  v_dur  int;
+begin
+  select * into v_appt from appointments where id = p_appointment_id for update;
+  if v_appt.id is null then raise exception 'NOT_FOUND'; end if;
+
+  v_emp := coalesce(p_employee_id, v_appt.employee_id);
+  -- manager — что угодно; мастер — только свою запись и только у себя
+  if not (public.is_manager(v_appt.shop_id)
+          or (v_appt.employee_id = public.my_employee_id() and v_emp = v_appt.employee_id)) then
+    raise exception 'FORBIDDEN';
+  end if;
+  if v_appt.status <> 'booked' then raise exception 'NOT_BOOKED'; end if;
+
+  select coalesce(es.duration_override_min, s.duration_min) into v_dur
+  from employees e
+  join services s on s.id = v_appt.service_id
+  left join employee_services es on es.employee_id = e.id and es.service_id = s.id
+  where e.id = v_emp and e.shop_id = v_appt.shop_id;
+  if v_dur is null or p_starts_at is null then raise exception 'INVALID_INPUT'; end if;
+
+  begin
+    update appointments
+       set starts_at = p_starts_at,
+           ends_at = p_starts_at + make_interval(mins => v_dur),
+           employee_id = v_emp,
+           reminder_sent_at = null   -- время изменилось — напоминание нужно заново
+     where id = v_appt.id
+     returning * into v_appt;
+  exception when exclusion_violation then
+    raise exception 'SLOT_TAKEN';
+  end;
+
+  return jsonb_build_object('appointment_id', v_appt.id, 'starts_at', v_appt.starts_at,
+                            'ends_at', v_appt.ends_at, 'employee_id', v_appt.employee_id);
+end;
+$$;
+
+create or replace function public.admin_create_employee(p_name text)
+returns uuid
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_shop uuid;
+  v_id   uuid;
+begin
+  select shop_id into v_shop from staff_users
+  where user_id = auth.uid() and role in ('owner', 'admin');
+  if v_shop is null then raise exception 'FORBIDDEN'; end if;
+  if length(btrim(coalesce(p_name, ''))) not between 1 and 40 then raise exception 'INVALID_INPUT'; end if;
+
+  insert into employees (shop_id, name, sort_order)
+  values (v_shop, btrim(p_name),
+          coalesce((select max(sort_order) from employees where shop_id = v_shop), 0) + 1)
+  returning id into v_id;
+
+  -- по умолчанию: все активные услуги и полная смена салона каждый день
+  insert into employee_services (employee_id, service_id)
+  select v_id, s.id from services s where s.shop_id = v_shop and s.is_active;
+
+  insert into working_hours (employee_id, weekday, start_time, end_time)
+  select v_id, d, '09:00', '01:00' from generate_series(1, 7) d;
+
+  return v_id;
+end;
+$$;
+
+revoke execute on function
+  public.admin_create_booking(uuid, uuid, timestamptz, text, text, text),
+  public.admin_move_booking(uuid, timestamptz, uuid),
+  public.admin_create_employee(text)
+from public, anon;
+grant execute on function
+  public.admin_create_booking(uuid, uuid, timestamptz, text, text, text),
+  public.admin_move_booking(uuid, timestamptz, uuid),
+  public.admin_create_employee(text)
+to authenticated;
+
+-- ===== seed.sql =====
+-- =====================================================================
+-- Seed: BarberDom (Павлодар, Уральская 42)
+-- Длительности услуг — ПРЕДПОЛОЖЕНИЕ, Адиль поправит в админке.
+-- График Сергея = вся смена — ПРЕДПОЛОЖЕНИЕ, уточнить.
+-- Третий мастер не добавлен — Адиль добавит сам.
+-- =====================================================================
+
+insert into public.shops (id, name, slug, phone, address, timezone,
+                          slot_step_min, min_lead_min, max_days_ahead, cancel_before_min)
+values ('00000000-0000-0000-0000-000000000001', 'BarberDom', 'barberdom',
+        '+77714755421', 'Павлодар, ул. Уральская 42', 'Asia/Almaty',
+        30, 30, 14, 60);
+
+insert into public.employees (id, shop_id, name, sort_order) values
+  ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'Адиль', 1),
+  ('00000000-0000-0000-0000-0000000000a2', '00000000-0000-0000-0000-000000000001', 'Сергей', 2);
+
+insert into public.services (shop_id, name_ru, name_kz, duration_min, price, sort_order) values
+  ('00000000-0000-0000-0000-000000000001', 'Мужская стрижка',                'Ерлер шаш қиюы',                 45, 5000, 1),
+  ('00000000-0000-0000-0000-000000000001', 'Стрижка + борода',               'Шаш қию + сақал',                60, 8000, 2),
+  ('00000000-0000-0000-0000-000000000001', 'Отдельно борода',                'Тек сақал',                      30, 4000, 3),
+  ('00000000-0000-0000-0000-000000000001', 'Подростковая стрижка',           'Жасөспірімдер шаш қиюы',         30, 4000, 4),
+  ('00000000-0000-0000-0000-000000000001', 'Детская стрижка',                'Балалар шаш қиюы',               30, 3500, 5),
+  ('00000000-0000-0000-0000-000000000001', 'Тонировка бороды',               'Сақалды бояу',                   30, 3500, 6),
+  ('00000000-0000-0000-0000-000000000001', 'Побрить под 0',                  'Шашты 0-ге алу',                 20, 2000, 7),
+  ('00000000-0000-0000-0000-000000000001', 'Помыть голову, сделать укладку', 'Бас жуу және сәндеу',            15, 2000, 8),
+  ('00000000-0000-0000-0000-000000000001', 'Побрить под триммер',            'Триммермен алу',                 15, 1000, 9);
+
+-- Оба мастера делают все услуги
+insert into public.employee_services (employee_id, service_id)
+select e.id, s.id from public.employees e cross join public.services s;
+
+-- Смена 09:00 → 01:00 (следующего дня), каждый день, оба мастера
+insert into public.working_hours (employee_id, weekday, start_time, end_time)
+select e.id, d, '09:00', '01:00'
+from public.employees e cross join generate_series(1, 7) as d;

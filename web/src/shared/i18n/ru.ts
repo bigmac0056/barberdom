@@ -1,0 +1,82 @@
+export const ru = {
+  'brand.tagline': 'Мужской барбершоп',
+  'shop.city': 'Павлодар',
+  'shop.address': 'ул. Уральская 42',
+  'shop.hours': 'Ежедневно 09:00 – 01:00',
+  'shop.noDaysOff': 'без выходных',
+  'shop.payOnSite': 'Оплата на месте',
+
+  'nav.back': 'Назад',
+  'nav.call': 'Позвонить',
+  'nav.route': 'Маршрут',
+  'nav.home': 'На главную',
+
+  'booking.title': 'Онлайн-запись',
+  'booking.step': 'Шаг',
+  'booking.of': 'из',
+  'booking.minutes': 'мин',
+  'booking.currency': '₸',
+
+  'step.service': 'Выберите услугу',
+  'step.master': 'Выберите мастера',
+  'step.time': 'Выберите время',
+  'step.contacts': 'Ваши контакты',
+
+  'master.any': 'Любой мастер',
+  'master.anyHint': 'Больше свободного времени',
+  'master.barber': 'Барбер',
+
+  'time.today': 'Сегодня',
+  'time.tomorrow': 'Завтра',
+  'time.noSlots': 'На этот день свободного времени нет. Выберите другой день.',
+  'time.noDays': 'В ближайшие две недели свободного времени нет. Позвоните нам.',
+  'time.morning': 'Утро',
+  'time.day': 'День',
+  'time.evening': 'Вечер',
+  'time.night': 'Ночь (после 00:00)',
+
+  'contacts.name': 'Имя',
+  'contacts.namePlaceholder': 'Как к вам обращаться',
+  'contacts.phone': 'Телефон',
+  'contacts.comment': 'Комментарий (необязательно)',
+  'contacts.submit': 'Записаться',
+  'contacts.submitting': 'Записываем…',
+  'contacts.note': 'Администратор может написать вам в WhatsApp для подтверждения.',
+  'contacts.summary': 'Ваша запись',
+
+  'error.SLOT_TAKEN': 'Это время только что заняли. Выберите другое.',
+  'error.LIMIT_REACHED': 'На этот номер уже есть 3 активные записи. Позвоните нам, если нужно больше.',
+  'error.INVALID_INPUT': 'Проверьте имя и номер телефона.',
+  'error.generic': 'Не получилось записаться. Попробуйте ещё раз или позвоните нам.',
+
+  'manage.title': 'Ваша запись',
+  'manage.success': 'Вы записаны!',
+  'manage.successHint': 'Сохраните эту страницу — по ссылке можно посмотреть или отменить запись.',
+  'manage.service': 'Услуга',
+  'manage.master': 'Мастер',
+  'manage.when': 'Когда',
+  'manage.price': 'Стоимость',
+  'manage.address': 'Адрес',
+  'manage.status.booked': 'Запись активна',
+  'manage.status.cancelled': 'Запись отменена',
+  'manage.status.completed': 'Визит состоялся',
+  'manage.status.no_show': 'Визит пропущен',
+  'manage.addToCalendar': 'Добавить в календарь',
+  'manage.cancel': 'Отменить запись',
+  'manage.cancelConfirm': 'Точно отменить запись?',
+  'manage.cancelYes': 'Да, отменить',
+  'manage.cancelNo': 'Нет',
+  'manage.cancelTooLate': 'Отменить онлайн можно не позже чем за 1 час. Позвоните нам.',
+  'manage.notFound': 'Запись не найдена. Проверьте ссылку.',
+  'manage.bookAgain': 'Записаться ещё',
+
+
+  'state.loading': 'Загрузка…',
+  'state.error': 'Не удалось загрузить данные. Попробуйте обновить страницу.',
+  'state.noBackend': 'База данных ещё не подключена (нет VITE_SUPABASE_URL).',
+  'state.empty': 'Пока нет услуг.',
+
+  'notFound.title': 'Страница не найдена',
+} as const
+
+export type DictKey = keyof typeof ru

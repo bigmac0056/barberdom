@@ -1,0 +1,37 @@
+# BarberDom — онлайн-запись
+
+Документация проекта: `AGENTS.md` → `PROGRESS.md` → `SPEC.md` → `PLAN.md`.
+
+## Запуск локально
+```bash
+cd web
+npm install
+cp .env.example .env.local   # вписать URL и anon key из Supabase
+npm run dev                  # http://localhost:5173
+npm test                     # тесты фронта + схемы БД (PGlite, Docker не нужен)
+npm run build
+```
+
+## База данных (Supabase)
+1. supabase.com → New project `barberdom`.
+2. SQL Editor → вставить целиком `supabase/setup-all.sql` (= все миграции + seed) → Run.
+3. Project Settings → API Keys → скопировать `Project URL` и publishable key (`sb_publishable_…`) или legacy `anon` key в `web/.env.local`.
+
+## Деплой (Cloudflare Pages)
+Build command: `npm run build`, root directory: `web`, output: `dist`.
+Переменные окружения: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.
+
+## Автозадачи GitHub (работают на серверах GitHub, компьютер не нужен)
+- `.github/workflows/keepalive.yml` — каждый день запрос к базе, чтобы Supabase Free не уходил на паузу.
+- `.github/workflows/backup.yml` — каждую ночь копия базы (`pg_dump`, схема `public`), зашифрованная паролем; хранится 30 дней во вкладке Actions → Supabase backup → запуск → Artifacts.
+
+Секреты (Settings → Secrets and variables → Actions):
+| Секрет | Откуда |
+|---|---|
+| `SUPABASE_URL` | Project URL |
+| `SUPABASE_ANON_KEY` | publishable key |
+| `SUPABASE_DB_URL` | Supabase → Connect → **Session pooler** (URI), пароль БД вписать вместо `[YOUR-PASSWORD]` |
+| `BACKUP_PASSPHRASE` | любой длинный пароль; хранить отдельно — без него копию не открыть |
+
+Восстановление: `gpg --decrypt backup-ДАТА.sql.gz.gpg | gunzip > backup.sql`, затем выполнить в новом проекте.
+Учётки сотрудников (схема `auth`) в копию не входят — их заново создать и выдать доступ через `supabase/admin-setup.sql`.
