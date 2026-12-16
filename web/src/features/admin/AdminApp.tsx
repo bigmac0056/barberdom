@@ -2,11 +2,17 @@ import { Navigate, NavLink, Route, Routes } from 'react-router-dom'
 import { Skeleton } from '../../shared/ui/kit'
 import { AuthProvider, useAuth } from './auth'
 import { CalendarPage } from './CalendarPage'
+import { ClientsPage } from './ClientsPage'
 import { EmployeesPage } from './EmployeesPage'
 import { LoginPage } from './LoginPage'
 import { ServicesPage } from './ServicesPage'
+import { StatsPage } from './StatsPage'
 
-const ROLE_LABEL = { owner: 'Владелец', admin: 'Администратор', barber: 'Мастер' } as const
+const ROLE_LABEL = {
+  owner: 'Владелец',
+  admin: 'Администратор',
+  barber: 'Мастер',
+} as const
 
 function Shell() {
   const { session, loading, staff, staffLoading, isManager, signOut } = useAuth()
@@ -51,30 +57,39 @@ function Shell() {
           Выйти
         </button>
       </header>
-      {isManager && (
-        <nav className="mb-3 flex gap-2 overflow-x-auto">
-          {[
-            ['/admin', 'Календарь'],
-            ['/admin/services', 'Услуги'],
-            ['/admin/masters', 'Мастера'],
-          ].map(([to, label]) => (
-            <NavLink
-              key={to}
-              to={to}
-              end
-              className={({ isActive }) =>
-                `shrink-0 rounded-full px-4 py-2 text-sm font-medium ${
-                  isActive ? 'bg-smoke text-gold-light ring-1 ring-gold/50' : 'text-muted hover:text-cream'
-                }`
-              }
-            >
-              {label}
-            </NavLink>
-          ))}
-        </nav>
-      )}
+      <nav className="-mx-4 mb-3 flex gap-2 overflow-x-auto px-4">
+        {(isManager
+          ? [
+              ['/admin', 'Календарь'],
+              ['/admin/clients', 'Клиенты'],
+              ['/admin/stats', 'Статистика'],
+              ['/admin/masters', 'Мастера'],
+              ['/admin/services', 'Услуги'],
+            ]
+          : [
+              ['/admin', 'Календарь'],
+              ['/admin/clients', 'Мои клиенты'],
+              ['/admin/stats', 'Статистика'],
+            ]
+        ).map(([to, label]) => (
+          <NavLink
+            key={to}
+            to={to}
+            end
+            className={({ isActive }) =>
+              `shrink-0 rounded-full px-4 py-2 text-sm font-medium ${
+                isActive ? 'bg-smoke text-gold-light ring-1 ring-gold/50' : 'text-muted hover:text-cream'
+              }`
+            }
+          >
+            {label}
+          </NavLink>
+        ))}
+      </nav>
       <Routes>
         <Route index element={<CalendarPage />} />
+        <Route path="clients" element={<ClientsPage />} />
+        <Route path="stats" element={<StatsPage />} />
         {isManager && <Route path="services" element={<ServicesPage />} />}
         {isManager && <Route path="masters" element={<EmployeesPage />} />}
         <Route path="*" element={<Navigate to="/admin" replace />} />

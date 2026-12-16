@@ -9,6 +9,7 @@ import {
   isoToShopDayTime,
   localTimeToIso,
   minutesFromGridStart,
+  periodRange,
 } from './calendar'
 import { whatsappLink } from './whatsapp'
 
@@ -25,7 +26,10 @@ describe('calendar', () => {
   })
 
   it('диапазон запроса покрывает ночь после полуночи', () => {
-    expect(dayRange('2026-12-18')).toEqual({ from: '2026-12-18T06:00:00+05:00', to: '2026-12-19T06:00:00+05:00' })
+    expect(dayRange('2026-12-18')).toEqual({
+      from: '2026-12-18T06:00:00+05:00',
+      to: '2026-12-19T06:00:00+05:00',
+    })
   })
 
   it('позиция блока: 10:00–10:45 → top 72px, height 54px; 00:00 ночью → 15-й час сетки', () => {
@@ -62,7 +66,31 @@ describe('время для ручной записи и переноса', () =
   })
 
   it('ISO записи → рабочий день и время (ночная запись относится к предыдущему дню)', () => {
-    expect(isoToShopDayTime('2026-12-18T09:00:00Z')).toEqual({ day: '2026-12-18', time: '14:00' })
-    expect(isoToShopDayTime('2026-12-18T19:30:00Z')).toEqual({ day: '2026-12-18', time: '00:30' })
+    expect(isoToShopDayTime('2026-12-18T09:00:00Z')).toEqual({
+      day: '2026-12-18',
+      time: '14:00',
+    })
+    expect(isoToShopDayTime('2026-12-18T19:30:00Z')).toEqual({
+      day: '2026-12-18',
+      time: '00:30',
+    })
+  })
+})
+
+describe('periodRange', () => {
+  it('сегодня, 7 дней, месяц, прошлый месяц через смену года', () => {
+    expect(periodRange('today', '2027-03-10')).toEqual(dayRange('2027-03-10'))
+    expect(periodRange('week', '2027-03-10')).toEqual({
+      from: '2027-03-04T06:00:00+05:00',
+      to: '2027-03-11T06:00:00+05:00',
+    })
+    expect(periodRange('month', '2027-12-10')).toEqual({
+      from: '2027-12-01T06:00:00+05:00',
+      to: '2028-01-01T06:00:00+05:00',
+    })
+    expect(periodRange('prev_month', '2027-01-15')).toEqual({
+      from: '2026-12-01T06:00:00+05:00',
+      to: '2027-01-01T06:00:00+05:00',
+    })
   })
 })

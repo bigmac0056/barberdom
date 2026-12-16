@@ -7,9 +7,14 @@ import {
   useCreateEmployee,
   useToggleEmployeeService,
   useUpdateEmployee,
+  useWorkingHours,
   type AdminEmployeeFull,
 } from './api'
+import { summarize } from './schedule'
+import { ScheduleSheet, TimeOffSheet } from './ScheduleSheets'
 import { Field, Input, Sheet } from './ui'
+
+type Panel = 'main' | 'schedule' | 'timeoff'
 
 function NewEmployeeForm({ onClose }: { onClose: () => void }) {
   const create = useCreateEmployee()
@@ -26,8 +31,8 @@ function NewEmployeeForm({ onClose }: { onClose: () => void }) {
           <Input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} autoFocus required />
         </Field>
         <p className="text-xs text-muted">
-          Мастер сразу появится на сайте: все услуги и смена 09:00–01:00 каждый день. Услуги можно поменять ниже, график — на
-          следующем этапе.
+          Мастер сразу появится на сайте: все услуги и смена 09:00–01:00 каждый день. Услуги, график и выходные можно
+          поменять в его карточке.
         </p>
         {create.error && <p className="text-sm text-danger">{rpcErrorText(create.error.message)}</p>}
         <PrimaryButton type="submit" disabled={!name.trim() || create.isPending}>
@@ -38,7 +43,17 @@ function NewEmployeeForm({ onClose }: { onClose: () => void }) {
   )
 }
 
-function EmployeeForm({ employee, onClose }: { employee: AdminEmployeeFull; onClose: () => void }) {
+function EmployeeForm({
+  employee,
+  scheduleText,
+  onPanel,
+  onClose,
+}: {
+  employee: AdminEmployeeFull
+  scheduleText: string
+  onPanel: (p: Panel) => void
+  onClose: () => void
+}) {
   const services = useAdminServices()
   const update = useUpdateEmployee()
   const toggle = useToggleEmployeeService()
@@ -52,7 +67,8 @@ function EmployeeForm({ employee, onClose }: { employee: AdminEmployeeFull; onCl
           className="flex items-end gap-2"
           onSubmit={(e) => {
             e.preventDefault()
-            if (name.trim() && name.trim() !== employee.name) update.mutate({ id: employee.id, patch: { name: name.trim() } })
+            if (name.trim() && name.trim() !== employee.name)
+              update.mutate({ id: employee.id, patch: { name: name.trim() } })
           }}
         >
           <div className="flex-1">
@@ -74,7 +90,12 @@ function EmployeeForm({ employee, onClose }: { employee: AdminEmployeeFull; onCl
             type="checkbox"
             className="size-5"
             checked={employee.is_active}
-            onChange={(e) => update.mutate({ id: employee.id, patch: { is_active: e.target.checked } })}
+            onChange={(e) =>
+              update.mutate({
+                id: employee.id,
+                patch: { is_active: e.target.checked },
+              })
+            }
           />
           Работает (виден клиентам и в календаре)
         </label>
@@ -83,6 +104,25 @@ function EmployeeForm({ employee, onClose }: { employee: AdminEmployeeFull; onCl
             Мастер скрыт. Его старые записи сохраняются, новые к нему не создаются.
           </p>
         )}
+
+        <div className="grid gap-2">
+          <button
+            type="button"
+            onClick={() => onPanel('schedule')}
+            className="min-h-14 rounded-2xl border border-line px-4 py-2 text-left hover:border-gold/60"
+          >
+            <span className="block font-medium text-cream">График работы →</span>
+            <span className="block text-xs text-muted lining-nums">{scheduleText}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onPanel('timeoff')}
+            className="min-h-14 rounded-2xl border border-line px-4 py-2 text-left hover:border-gold/60"
+          >
+            <span className="block font-medium text-cream">Выходные и отпуска →</span>
+            <span className="block text-xs text-muted">Отпуск, больничный, перерыв в конкретный день</span>
+          </button>
+        </div>
 
         <div>
           <p className="mb-2 text-sm font-medium text-cream">Какие услуги делает</p>
@@ -99,7 +139,13 @@ function EmployeeForm({ employee, onClose }: { employee: AdminEmployeeFull; onCl
                         className="size-5"
                         checked={on}
                         disabled={toggle.isPending}
-                        onChange={() => toggle.mutate({ employeeId: employee.id, serviceId: s.id, on: !on })}
+                        onChange={() =>
+                          toggle.mutate({
+                            employeeId: employee.id,
+                            serviceId: s.id,
+                            on: !on,
+                          })
+                        }
                       />
                       {s.name_ru}
                     </label>
@@ -116,15 +162,26 @@ function EmployeeForm({ employee, onClose }: { employee: AdminEmployeeFull; onCl
 
 export function EmployeesPage() {
   const employees = useAdminEmployeesFull()
+  const hours = useWorkingHours()
   const [adding, setAdding] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [panel, setPanel] = useState<Panel>('main')
   const editing = employees.data?.find((e) => e.id === editingId) ?? null
+  const hoursOf = (id: string) => (hours.data ?? []).filter((h) => h.employee_id === id)
+  const close = () => {
+    setEditingId(null)
+    setPanel('main')
+  }
 
   return (
     <div className="space-y-4 pb-24">
       <div className="flex items-center justify-between gap-3">
         <h1 className="font-display text-2xl text-cream">Мастера</h1>
-        <button type="button" onClick={() => setAdding(true)} className="min-h-11 rounded-full bg-gold px-5 font-semibold text-ink">
+        <button
+          type="button"
+          onClick={() => setAdding(true)}
+          className="min-h-11 rounded-full bg-gold px-5 font-semibold text-ink"
+        >
           + Мастер
         </button>
       </div>
@@ -147,13 +204,25 @@ export function EmployeesPage() {
                   {e.service_ids.length} {e.service_ids.length === 1 ? 'услуга' : 'услуг(и)'}
                   {e.is_active ? '' : ' · не работает'}
                 </span>
+                {hours.data && <span className="block text-xs text-muted lining-nums">{summarize(hoursOf(e.id))}</span>}
               </span>
             </button>
           </li>
         ))}
       </ul>
       {adding && <NewEmployeeForm onClose={() => setAdding(false)} />}
-      {editing && <EmployeeForm employee={editing} onClose={() => setEditingId(null)} />}
+      {editing && panel === 'main' && (
+        <EmployeeForm
+          employee={editing}
+          scheduleText={hours.data ? summarize(hoursOf(editing.id)) : '…'}
+          onPanel={setPanel}
+          onClose={close}
+        />
+      )}
+      {editing && panel === 'schedule' && hours.data && (
+        <ScheduleSheet employee={editing} hours={hoursOf(editing.id)} onClose={() => setPanel('main')} />
+      )}
+      {editing && panel === 'timeoff' && <TimeOffSheet employee={editing} onClose={() => setPanel('main')} />}
     </div>
   )
 }

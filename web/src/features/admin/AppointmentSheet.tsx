@@ -50,7 +50,12 @@ export function AppointmentSheet({
   }, [onClose])
 
   const when = `${formatInstant(appt.starts_at, 'ru')}`
-  const msg = { clientName: appt.client.name, service: appt.service.name_ru, when, master: masterName }
+  const msg = {
+    clientName: appt.client.name,
+    service: appt.service.name_ru,
+    when,
+    master: masterName,
+  }
   const setStatus = (status: AppointmentStatus) =>
     update.mutate({ id: appt.id, patch: { status } }, { onSuccess: () => setConfirmCancel(false) })
 
@@ -75,14 +80,28 @@ export function AppointmentSheet({
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
             <p className="font-display text-2xl text-cream">{appt.client.name}</p>
-            <a href={`tel:${appt.client.phone}`} className="text-gold-light lining-nums underline-offset-4 hover:underline">
+            <a
+              href={`tel:${appt.client.phone}`}
+              className="text-gold-light lining-nums underline-offset-4 hover:underline"
+            >
               {formatPhone(phoneDigits(appt.client.phone))}
             </a>
           </div>
-          <button type="button" onClick={onClose} aria-label="Закрыть" className="size-10 rounded-full border border-line text-muted">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Закрыть"
+            className="size-10 rounded-full border border-line text-muted"
+          >
             ✕
           </button>
         </div>
+
+        {appt.out_of_schedule && appt.status === 'booked' && (
+          <p className="mb-3 rounded-xl border border-danger/50 bg-danger/10 px-3 py-2 text-sm text-cream">
+            ⚠ Запись вне графика мастера (не рабочее время или выходной). Перенесите её или предупредите клиента.
+          </p>
+        )}
 
         <dl className="space-y-1 text-sm">
           <div className="flex justify-between gap-3">
@@ -133,7 +152,12 @@ export function AppointmentSheet({
               href={whatsappLink(appt.client.phone, reminderText(msg))}
               target="_blank"
               rel="noreferrer"
-              onClick={() => update.mutate({ id: appt.id, patch: { reminder_sent_at: new Date().toISOString() } })}
+              onClick={() =>
+                update.mutate({
+                  id: appt.id,
+                  patch: { reminder_sent_at: new Date().toISOString() },
+                })
+              }
               className="flex min-h-12 items-center justify-center rounded-2xl border border-[#25D366] px-2 text-center text-sm font-semibold text-[#25D366]"
             >
               {appt.reminder_sent_at ? 'Напомнить ещё раз' : 'WhatsApp: напомнить'}
@@ -168,7 +192,13 @@ export function AppointmentSheet({
                   <Input type="date" value={moveDay} onChange={(e) => setMoveDay(e.target.value)} required />
                 </Field>
                 <Field label="Время">
-                  <Input type="time" step={300} value={moveTime} onChange={(e) => setMoveTime(e.target.value)} required />
+                  <Input
+                    type="time"
+                    step={300}
+                    value={moveTime}
+                    onChange={(e) => setMoveTime(e.target.value)}
+                    required
+                  />
                 </Field>
               </div>
               {canReassign && employees.length > 1 && (
@@ -184,7 +214,11 @@ export function AppointmentSheet({
               )}
               {move.error && <p className="text-sm text-danger">{rpcErrorText(move.error.message)}</p>}
               <div className="grid grid-cols-2 gap-2">
-                <button type="button" onClick={() => setMoving(false)} className="min-h-12 rounded-2xl border border-line text-cream">
+                <button
+                  type="button"
+                  onClick={() => setMoving(false)}
+                  className="min-h-12 rounded-2xl border border-line text-cream"
+                >
                   Назад
                 </button>
                 <button
@@ -237,7 +271,11 @@ export function AppointmentSheet({
           {confirmCancel && (
             <div className="grid grid-cols-2 gap-2 rounded-2xl border border-danger/40 p-3">
               <p className="col-span-2 text-center text-sm text-cream">Отменить запись? Время освободится.</p>
-              <button type="button" onClick={() => setConfirmCancel(false)} className="min-h-12 rounded-2xl border border-line text-cream">
+              <button
+                type="button"
+                onClick={() => setConfirmCancel(false)}
+                className="min-h-12 rounded-2xl border border-line text-cream"
+              >
                 Нет
               </button>
               <button

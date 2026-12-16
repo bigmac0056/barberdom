@@ -6,8 +6,10 @@ import {
   useAdminEmployees,
   useAppointmentsRealtime,
   useDayAppointments,
+  useTimeOff,
   type AdminAppointment,
   type AdminEmployee,
+  type TimeOff,
 } from './api'
 import { AppointmentSheet } from './AppointmentSheet'
 import { NewBookingSheet, type NewBookingPreset } from './NewBookingSheet'
@@ -16,6 +18,7 @@ import {
   addDays,
   blockPosition,
   currentShopDay,
+  dayRange,
   GRID_MINUTES,
   gridMinutesToTime,
   hourLabels,
@@ -42,6 +45,7 @@ function useNowTick() {
 function Column({
   employee,
   appts,
+  timeOff,
   day,
   nowMin,
   onOpen,
@@ -49,6 +53,7 @@ function Column({
 }: {
   employee: AdminEmployee
   appts: AdminAppointment[]
+  timeOff: TimeOff[]
   day: string
   nowMin: number | null
   onOpen: (a: AdminAppointment) => void
@@ -73,11 +78,25 @@ function Column({
           style={{ top: i * 30 * PX_PER_MIN }}
         />
       ))}
+      {/* выходные и перерывы — штриховка; клик по ним всё равно открывает ручную запись */}
+      {timeOff.map((t) => {
+        const { top, height } = blockPosition(t.starts_at, t.ends_at, day)
+        return (
+          <div
+            key={t.id}
+            className="pointer-events-none absolute inset-x-0 z-0 overflow-hidden bg-[repeating-linear-gradient(135deg,transparent_0_6px,rgb(255_255_255/0.06)_6px_12px)] px-2 py-1 text-[11px] text-muted"
+            style={{ top, height }}
+          >
+            {t.reason || 'Не работает'}
+          </div>
+        )
+      })}
       {nowMin !== null && nowMin >= 0 && nowMin <= GRID_MINUTES && (
         <div className="absolute inset-x-0 z-10 border-t-2 border-danger" style={{ top: nowMin * PX_PER_MIN }} />
       )}
       {appts.map((a) => {
         const { top, height } = blockPosition(a.starts_at, a.ends_at, day)
+        const warn = a.out_of_schedule && a.status === 'booked'
         return (
           <button
             key={a.id}
@@ -86,14 +105,15 @@ function Column({
               e.stopPropagation()
               onOpen(a)
             }}
-            aria-label={`${formatTime(a.starts_at)} ${a.client.name}, ${a.service.name_ru}, ${employee.name}`}
-            className={`absolute inset-x-1 z-20 overflow-hidden rounded-lg border-l-4 px-2 py-1 text-left text-xs leading-tight transition-opacity hover:opacity-90 ${STATUS_STYLE[a.status]}`}
+            aria-label={`${formatTime(a.starts_at)} ${a.client.name}, ${a.service.name_ru}, ${employee.name}${warn ? ', вне графика' : ''}`}
+            className={`absolute inset-x-1 z-20 overflow-hidden rounded-lg border-l-4 px-2 py-1 text-left text-xs leading-tight transition-opacity hover:opacity-90 ${STATUS_STYLE[a.status]} ${warn ? 'outline-2 outline-offset-[-2px] outline-danger outline-dashed' : ''}`}
             style={{ top: top + 1, height: height - 2 }}
           >
             <span className="font-semibold lining-nums">
               {formatTime(a.starts_at)}–{formatTime(a.ends_at)}
             </span>{' '}
             <span className="font-medium">{a.client.name}</span>
+            {warn && <span className="block font-semibold text-danger">⚠ вне графика</span>}
             {height > 40 && <span className="block truncate opacity-80">{a.service.name_ru}</span>}
           </button>
         )
@@ -111,6 +131,8 @@ export function CalendarPage() {
   const [newPreset, setNewPreset] = useState<NewBookingPreset | null>(null)
   const employees = useAdminEmployees()
   const appts = useDayAppointments(day)
+  const range = dayRange(day)
+  const timeOff = useTimeOff(range.from, range.to)
   useAppointmentsRealtime()
   const now = useNowTick()
 
@@ -235,6 +257,7 @@ export function CalendarPage() {
                 <Column
                   employee={e}
                   appts={visible.filter((a) => a.employee_id === e.id)}
+                  timeOff={(timeOff.data ?? []).filter((t) => t.employee_id === e.id)}
                   day={day}
                   nowMin={nowMin}
                   onOpen={(a) => setOpenId(a.id)}

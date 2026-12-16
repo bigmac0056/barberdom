@@ -20,7 +20,10 @@ export function addDays(day: string, n: number): string {
 
 /** Границы запроса записей рабочего дня: [день 06:00, след. день 06:00) по времени салона */
 export function dayRange(day: string): { from: string; to: string } {
-  return { from: `${day}T06:00:00${SHOP_OFFSET}`, to: `${addDays(day, 1)}T06:00:00${SHOP_OFFSET}` }
+  return {
+    from: `${day}T06:00:00${SHOP_OFFSET}`,
+    to: `${addDays(day, 1)}T06:00:00${SHOP_OFFSET}`,
+  }
 }
 
 /** Минуты от начала сетки (09:00 рабочего дня) */
@@ -35,13 +38,17 @@ export const GRID_MINUTES = (GRID_END_HOUR - GRID_START_HOUR) * 60
 export function blockPosition(startsAt: string, endsAt: string, day: string) {
   const top = Math.max(0, minutesFromGridStart(startsAt, day))
   const bottom = Math.min(GRID_MINUTES, minutesFromGridStart(endsAt, day))
-  return { top: top * PX_PER_MIN, height: Math.max(bottom - top, 15) * PX_PER_MIN }
+  return {
+    top: top * PX_PER_MIN,
+    height: Math.max(bottom - top, 15) * PX_PER_MIN,
+  }
 }
 
 /** Подписи часов сетки: 09:00 … 00:00 */
 export function hourLabels(): string[] {
-  return Array.from({ length: GRID_END_HOUR - GRID_START_HOUR }, (_, i) =>
-    `${String((GRID_START_HOUR + i) % 24).padStart(2, '0')}:00`,
+  return Array.from(
+    { length: GRID_END_HOUR - GRID_START_HOUR },
+    (_, i) => `${String((GRID_START_HOUR + i) % 24).padStart(2, '0')}:00`,
   )
 }
 
@@ -67,4 +74,42 @@ export function isoToShopDayTime(iso: string): { day: string; time: string } {
   const local = new Date(new Date(iso).getTime() + 5 * 3600_000)
   const time = local.toISOString().slice(11, 16)
   return { day: currentShopDay(new Date(iso)), time }
+}
+
+// Периоды статистики
+export type PeriodKey = 'today' | 'yesterday' | 'week' | 'month' | 'prev_month'
+
+export const PERIODS: [PeriodKey, string][] = [
+  ['today', 'Сегодня'],
+  ['yesterday', 'Вчера'],
+  ['week', '7 дней'],
+  ['month', 'Этот месяц'],
+  ['prev_month', 'Прошлый месяц'],
+]
+
+/** Период в рабочих днях салона (день = 06:00 → 06:00) */
+export function periodRange(key: PeriodKey, today: string): { from: string; to: string } {
+  const monthStart = (day: string) => `${day.slice(0, 8)}01`
+  const nextMonth = (day: string) => {
+    const [y, m] = day.split('-').map(Number)
+    return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`
+  }
+  const span = (first: string, lastExclusive: string) => ({
+    from: dayRange(first).from,
+    to: dayRange(lastExclusive).from,
+  })
+  switch (key) {
+    case 'today':
+      return dayRange(today)
+    case 'yesterday':
+      return dayRange(addDays(today, -1))
+    case 'week':
+      return span(addDays(today, -6), addDays(today, 1))
+    case 'month':
+      return span(monthStart(today), nextMonth(today))
+    case 'prev_month': {
+      const prev = addDays(monthStart(today), -1)
+      return span(monthStart(prev), monthStart(today))
+    }
+  }
 }
