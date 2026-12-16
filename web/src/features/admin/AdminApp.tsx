@@ -7,6 +7,7 @@ import { EmployeesPage } from './EmployeesPage'
 import { LoginPage } from './LoginPage'
 import { ServicesPage } from './ServicesPage'
 import { StatsPage } from './StatsPage'
+import { TodayPage } from './TodayPage'
 
 const ROLE_LABEL = {
   owner: 'Владелец',
@@ -61,6 +62,7 @@ function Shell() {
         {(isManager
           ? [
               ['/admin', 'Календарь'],
+              ['/admin/today', 'Сегодня / Завтра'],
               ['/admin/clients', 'Клиенты'],
               ['/admin/stats', 'Статистика'],
               ['/admin/masters', 'Мастера'],
@@ -68,6 +70,7 @@ function Shell() {
             ]
           : [
               ['/admin', 'Календарь'],
+              ['/admin/today', 'Сегодня / Завтра'],
               ['/admin/clients', 'Мои клиенты'],
               ['/admin/stats', 'Статистика'],
             ]
@@ -88,6 +91,7 @@ function Shell() {
       </nav>
       <Routes>
         <Route index element={<CalendarPage />} />
+        <Route path="today" element={<TodayPage />} />
         <Route path="clients" element={<ClientsPage />} />
         <Route path="stats" element={<StatsPage />} />
         {isManager && <Route path="services" element={<ServicesPage />} />}

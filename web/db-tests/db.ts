@@ -10,6 +10,7 @@ const SUPABASE_DIR = join(import.meta.dirname, '..', '..', 'supabase')
 const AUTH_STUB = `
   create role anon nologin;
   create role authenticated nologin;
+  create role service_role nologin bypassrls;
   create schema auth;
   create table auth.users (id uuid primary key, email text);
   create function auth.uid() returns uuid language sql stable as $$
@@ -31,7 +32,12 @@ export async function createDb({ seed = true } = {}) {
 }
 
 /** Выполнить запрос от имени роли (anon / authenticated с user id) */
-export async function asRole<T>(db: PGlite, role: 'anon' | 'authenticated', userId: string | null, sql: string) {
+export async function asRole<T>(
+  db: PGlite,
+  role: 'anon' | 'authenticated' | 'service_role',
+  userId: string | null,
+  sql: string,
+) {
   return db.transaction(async (tx) => {
     await tx.exec(`set local role ${role}`)
     if (userId) await tx.exec(`select set_config('request.jwt.claim.sub', '${userId}', true)`)

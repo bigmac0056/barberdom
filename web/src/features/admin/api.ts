@@ -37,21 +37,62 @@ export function useAdminEmployees() {
   })
 }
 
+const APPOINTMENT_COLUMNS =
+  'id, starts_at, ends_at, status, price, comment, source, reminder_sent_at, employee_id, out_of_schedule, service:services(name_ru), client:clients(name, phone)'
+
 export function useDayAppointments(day: string) {
+  const { from, to } = dayRange(day)
+  return useRangeAppointments(from, to, ['admin-appointments', day])
+}
+
+/** Записи с from (включительно) до to; ключ начинается с 'admin-appointments' → обновляется вместе с календарём */
+export function useRangeAppointments(from: string, to: string, queryKey: unknown[] = ['admin-appointments', from, to]) {
   return useQuery({
-    queryKey: ['admin-appointments', day],
+    queryKey,
     queryFn: async (): Promise<AdminAppointment[]> => {
-      const { from, to } = dayRange(day)
       const { data, error } = await adminDb
         .from('appointments')
-        .select(
-          'id, starts_at, ends_at, status, price, comment, source, reminder_sent_at, employee_id, out_of_schedule, service:services(name_ru), client:clients(name, phone)',
-        )
+        .select(APPOINTMENT_COLUMNS)
         .gte('starts_at', from)
         .lt('starts_at', to)
         .order('starts_at')
       if (error) throw error
       return data as unknown as AdminAppointment[]
+    },
+  })
+}
+
+// ---------------------------------------------------------------------
+// Неделя 8: журнал неотправленных Telegram-уведомлений (видит owner/admin)
+// ---------------------------------------------------------------------
+export type FailedNotification = {
+  id: number
+  kind: 'new' | 'cancelled'
+  created_at: string
+  attempts: number
+  last_error: string | null
+  appointment: { starts_at: string; client: { name: string; phone: string } }
+}
+
+/** Были ошибки и уже не отправится (5 попыток) или висит дольше 10 минут. До настройки бота попыток нет — пусто. */
+export function useFailedNotifications(enabled: boolean) {
+  return useQuery({
+    queryKey: ['admin-notifications-failed'],
+    enabled,
+    refetchInterval: 60_000,
+    queryFn: async (): Promise<FailedNotification[]> => {
+      const now = Date.now()
+      const { data, error } = await adminDb
+        .from('notifications')
+        .select('id, kind, created_at, attempts, last_error, appointment:appointments(starts_at, client:clients(name, phone))')
+        .is('sent_at', null)
+        .gte('attempts', 1)
+        .gte('created_at', new Date(now - 7 * 86400_000).toISOString())
+        .or(`attempts.gte.5,created_at.lt."${new Date(now - 10 * 60_000).toISOString()}"`)
+        .order('created_at', { ascending: false })
+        .limit(20)
+      if (error) throw error
+      return data as unknown as FailedNotification[]
     },
   })
 }

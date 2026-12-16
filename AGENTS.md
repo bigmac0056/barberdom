@@ -50,6 +50,8 @@ barber-booking/
 11. **Репозиторий публичный.** Никаких почт, телефонов, ключей кроме publishable, дампов БД. `web/.env.local` — в .gitignore. Коммиты от `bigmac0056@users.noreply.github.com`.
 12. Стиль кода: без `;`, одинарные кавычки, ширина ~120. Prettier с дефолтами не запускать.
 13. Новые SQL-функции админки: проверка роли внутри (`is_manager` / `my_employee_id`), `revoke ... from public, anon`, тест в `web/db-tests/`.
+14. Новая таблица: в Supabase anon/authenticated получают права на неё по умолчанию — сразу `revoke all ... from anon, authenticated` и выдать только нужное.
+15. Edge Functions — один файл без внешних импортов (пользователь вставляет его в редактор Supabase); логика экспортируется и тестируется в `web/db-tests/` с подменённым `fetch`. Токены (Telegram и др.) — только в Secrets Supabase.
 
 ## Рабочий цикл агента
 1. Прочитать PROGRESS.md → взять задачу из «Следующее».
