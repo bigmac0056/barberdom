@@ -22,12 +22,15 @@ export function LoginPage() {
     <div className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center px-4">
       <img src="/logo-sm.webp" alt="" width={64} height={64} className="mx-auto size-16 rounded-full" />
       <h1 className="mt-4 text-center font-display text-2xl text-cream">BarberDom · Админка</h1>
-      <form onSubmit={submit} className="mt-8 space-y-4">
+      <form onSubmit={submit} method="post" action="/admin" className="mt-8 space-y-4">
         <label className="block">
           <span className="mb-1 block text-sm text-muted">Email</span>
           <input
             type="email"
+            name="email"
             autoComplete="username"
+            inputMode="email"
+            autoCapitalize="none"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -38,6 +41,7 @@ export function LoginPage() {
           <span className="mb-1 block text-sm text-muted">Пароль</span>
           <input
             type="password"
+            name="password"
             autoComplete="current-password"
             required
             value={password}
@@ -49,6 +53,9 @@ export function LoginPage() {
         <PrimaryButton type="submit" disabled={busy || !email || !password}>
           {busy ? 'Входим…' : 'Войти'}
         </PrimaryButton>
+        <p className="text-center text-xs text-muted">
+          Войти нужно один раз — телефон запомнит. Когда он предложит сохранить пароль, нажмите «Сохранить».
+        </p>
       </form>
     </div>
   )
