@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './auth'
 import { CalendarPage } from './CalendarPage'
 import { ClientsPage } from './ClientsPage'
 import { EmployeesPage } from './EmployeesPage'
+import { HelpPage } from './HelpPage'
 import { LoginPage } from './LoginPage'
 import { ServicesPage } from './ServicesPage'
 import { StatsPage } from './StatsPage'
@@ -67,12 +68,14 @@ function Shell() {
               ['/admin/stats', 'Статистика'],
               ['/admin/masters', 'Мастера'],
               ['/admin/services', 'Услуги'],
+              ['/admin/help', 'Помощь'],
             ]
           : [
               ['/admin', 'Календарь'],
               ['/admin/today', 'Сегодня / Завтра'],
               ['/admin/clients', 'Мои клиенты'],
               ['/admin/stats', 'Статистика'],
+              ['/admin/help', 'Помощь'],
             ]
         ).map(([to, label]) => (
           <NavLink
@@ -94,6 +97,7 @@ function Shell() {
         <Route path="today" element={<TodayPage />} />
         <Route path="clients" element={<ClientsPage />} />
         <Route path="stats" element={<StatsPage />} />
+        <Route path="help" element={<HelpPage />} />
         {isManager && <Route path="services" element={<ServicesPage />} />}
         {isManager && <Route path="masters" element={<EmployeesPage />} />}
         <Route path="*" element={<Navigate to="/admin" replace />} />

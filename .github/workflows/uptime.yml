@@ -1,0 +1,33 @@
+# Проверка доступности каждые 15 минут: сайт открывается и база отвечает.
+# Если что-то лежит — запуск падает, и GitHub присылает письмо владельцу репозитория.
+# GitHub может запускать с задержкой в несколько минут — для MVP достаточно.
+name: Uptime
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Сайт
+        run: |
+          for path in / /admin; do
+            code=$(curl -s -o page.html -w '%{http_code}' --retry 2 --retry-delay 10 \
+              "https://barberdom.barberdom-pvl.workers.dev$path")
+            echo "$path → HTTP $code"
+            test "$code" = "200"
+            grep -q 'BarberDom' page.html
+          done
+      - name: База (Supabase)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' --retry 2 --retry-delay 10 \
+            "$SUPABASE_URL/rest/v1/services?select=id&limit=1" -H "apikey: $SUPABASE_ANON_KEY")
+          echo "HTTP $code"
+          test "$code" = "200"
