@@ -243,6 +243,32 @@ describe('create_booking', () => {
     await expect(book(`${day} 16:00`)).rejects.toThrow('LIMIT_REACHED')
   })
 
+  it('повтор формы с тем же ключом возвращает результат даже на лимите', async () => {
+    const day = await localDay(3)
+    const key = '71000000-0000-4000-8000-000000000001'
+    const retry = (name = 'Иван') => rpc<{ cancel_token: string }>(
+      `select create_booking($1, $2, $3, $4, $5, null, $6) r`,
+      [haircut, `${day} 10:00+05`, name, '+77011234567', ADIL, key],
+    )
+    const original = await retry()
+    await book(`${day} 12:00`)
+    await book(`${day} 14:00`)
+    expect(await retry()).toEqual(original)
+    await expect(retry('Другое имя')).rejects.toThrow('IDEMPOTENCY_CONFLICT')
+    expect((await db.query(`select count(*)::int as n from appointments`)).rows).toEqual([{ n: 3 }])
+    await expect(asRole(db, 'anon', null, `select * from booking_requests`)).rejects.toThrow(/permission denied/)
+  })
+
+  it('сохраняет имя для каждой записи отдельно и не переименовывает карточку клиента', async () => {
+    const day = await localDay(3)
+    const first = (await book(`${day} 10:00`, { name: 'Первый клиент' }))!
+    const second = (await book(`${day} 12:00`, { name: 'Второй клиент' }))!
+    expect((await db.query(`select name from clients`)).rows).toEqual([{ name: 'Первый клиент' }])
+    const view = (token: string) => rpc<{ client_name: string }>(`select get_booking_by_token($1) r`, [token])
+    expect((await view(first.cancel_token))?.client_name).toBe('Первый клиент')
+    expect((await view(second.cancel_token))?.client_name).toBe('Второй клиент')
+  })
+
   it('anon может записаться (через RPC), но не видит таблицу записей', async () => {
     const day = await localDay(3)
     const res = await asRole<{ r: { employee_id: string } }>(

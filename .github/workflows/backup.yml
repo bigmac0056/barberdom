@@ -9,6 +9,8 @@ on:
     - cron: "43 21 * * *" # каждый день 02:43 по Павлодару, когда салон закрыт
   workflow_dispatch: {}
 
+permissions: {}
+
 jobs:
   dump:
     runs-on: ubuntu-latest
@@ -34,8 +36,11 @@ jobs:
           /usr/lib/postgresql/17/bin/pg_dump "$DB_URL" \
             --schema=public --no-owner --no-privileges \
             | gzip -9 \
-            | gpg --batch --yes --pinentry-mode loopback --passphrase "$PASSPHRASE" \
-                  --symmetric --cipher-algo AES256 -o "$name"
+            | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 3 \
+                  --symmetric --cipher-algo AES256 -o "$name" 3<<<"$PASSPHRASE"
+          # Проверить, что артефакт полностью читается, без файла с открытым дампом.
+          gpg --batch --pinentry-mode loopback --passphrase-fd 3 \
+              --decrypt "$name" 3<<<"$PASSPHRASE" | gzip -t
           ls -la "$name"
           test $(stat -c%s "$name") -gt 1000
           echo "NAME=$name" >> "$GITHUB_ENV"

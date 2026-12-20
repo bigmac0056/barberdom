@@ -1,22 +1,25 @@
 import { useState, type FormEvent } from 'react'
 import { formatPrice } from '../../shared/lib/format'
 import { PrimaryButton, Skeleton } from '../../shared/ui/kit'
-import { rpcErrorText, useAdminServices, useSaveService, type AdminService } from './api'
+import { rpcErrorText, useAdminEmployeesFull, useAdminServices, useSaveService, type AdminService } from './api'
 import { useAuth } from './auth'
 import { Field, Input, Sheet } from './ui'
 
 type Draft = { id?: string; name_ru: string; name_kz: string; duration_min: string; price: string; is_active: boolean }
 
-const empty: Draft = { name_ru: '', name_kz: '', duration_min: '30', price: '', is_active: true }
+const empty: Draft = { name_ru: '', name_kz: '', duration_min: '30', price: '', is_active: false }
 
 function ServiceForm({ draft, onClose }: { draft: Draft; onClose: () => void }) {
   const { staff } = useAuth()
   const save = useSaveService()
+  const masters = useAdminEmployeesFull()
   const [d, setD] = useState(draft)
   const set = (patch: Partial<Draft>) => setD((prev) => ({ ...prev, ...patch }))
   const duration = Number(d.duration_min)
   const price = Number(d.price)
+  const hasMaster = masters.isSuccess && masters.data.some((m) => m.is_active && d.id && m.service_ids.includes(d.id))
   const valid = d.name_ru.trim() && duration > 0 && duration <= 480 && Number.isInteger(price) && price >= 0 && d.price !== ''
+    && (!d.is_active || hasMaster)
 
   function submit(e: FormEvent) {
     e.preventDefault()
@@ -68,9 +71,22 @@ function ServiceForm({ draft, onClose }: { draft: Draft; onClose: () => void }) 
           </Field>
         </div>
         <label className="flex min-h-12 items-center gap-3 text-cream">
-          <input type="checkbox" className="size-5" checked={d.is_active} onChange={(e) => set({ is_active: e.target.checked })} />
+          <input
+            type="checkbox"
+            className="size-5"
+            checked={d.is_active}
+            disabled={!d.is_active && !hasMaster}
+            onChange={(e) => set({ is_active: e.target.checked })}
+          />
           Показывать клиентам (доступна для записи)
         </label>
+        {!hasMaster && (
+          <p className="text-xs text-muted">
+            {d.id
+              ? 'Для публикации назначьте услугу хотя бы одному работающему мастеру в разделе «Мастера».'
+              : 'Сначала сохраните черновик. Затем назначьте услугу в разделе «Мастера» и включите показ клиентам.'}
+          </p>
+        )}
         <p className="text-xs text-muted">
           Удалять услуги нельзя — на них ссылаются старые записи. Чтобы убрать услугу с сайта, снимите галочку.
         </p>

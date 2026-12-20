@@ -3,6 +3,7 @@ import { formatInstant, formatTime } from '../../shared/lib/datetime'
 import { formatPrice } from '../../shared/lib/format'
 import { formatPhone, phoneDigits } from '../../shared/lib/phone'
 import {
+  appointmentClientName,
   rpcErrorText,
   useMoveBooking,
   useUpdateAppointment,
@@ -37,6 +38,8 @@ export function AppointmentSheet({
   const update = useUpdateAppointment()
   const move = useMoveBooking()
   const [confirmCancel, setConfirmCancel] = useState(false)
+  const [reminderDraftAt, setReminderDraftAt] = useState<string | null>(null)
+  const occurrence = `${appt.starts_at}/${appt.employee_id}`
   const current = isoToShopDayTime(appt.starts_at)
   const [moving, setMoving] = useState(false)
   const [moveDay, setMoveDay] = useState(current.day)
@@ -51,7 +54,7 @@ export function AppointmentSheet({
 
   const when = `${formatInstant(appt.starts_at, 'ru')}`
   const msg = {
-    clientName: appt.client.name,
+    clientName: appointmentClientName(appt),
     service: appt.service.name_ru,
     when,
     master: masterName,
@@ -79,7 +82,7 @@ export function AppointmentSheet({
       >
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
-            <p className="font-display text-2xl text-cream">{appt.client.name}</p>
+            <p className="font-display text-2xl text-cream">{msg.clientName}</p>
             <a
               href={`tel:${appt.client.phone}`}
               className="text-gold-light lining-nums underline-offset-4 hover:underline"
@@ -152,16 +155,24 @@ export function AppointmentSheet({
               href={whatsappLink(appt.client.phone, reminderText(msg))}
               target="_blank"
               rel="noreferrer"
-              onClick={() =>
-                update.mutate({
-                  id: appt.id,
-                  patch: { reminder_sent_at: new Date().toISOString() },
-                })
-              }
+              onClick={() => setReminderDraftAt(occurrence)}
               className="flex min-h-12 items-center justify-center rounded-2xl border border-[#25D366] px-2 text-center text-sm font-semibold text-[#25D366]"
             >
-              {appt.reminder_sent_at ? 'Напомнить ещё раз' : 'WhatsApp: напомнить'}
+              {appt.reminder_sent_at ? 'WhatsApp: открыть снова' : 'WhatsApp: напомнить'}
             </a>
+            {reminderDraftAt === occurrence && (
+              <button
+                type="button"
+                disabled={update.isPending}
+                onClick={() => update.mutate(
+                  { id: appt.id, patch: { reminder_sent_at: new Date().toISOString() }, expected: appt },
+                  { onSuccess: () => setReminderDraftAt(null) },
+                )}
+                className="col-span-2 min-h-11 rounded-xl border border-gold/60 text-sm text-gold-light"
+              >
+                Отметить отправленным
+              </button>
+            )}
           </div>
         )}
         {appt.reminder_sent_at && (
@@ -201,9 +212,12 @@ export function AppointmentSheet({
                   />
                 </Field>
               </div>
-              {canReassign && employees.length > 1 && (
+              {canReassign && (employees.length > 1 || (employees.length > 0 && employees[0].id !== appt.employee_id)) && (
                 <Field label="Мастер">
                   <Select value={moveEmployee} onChange={(e) => setMoveEmployee(e.target.value)}>
+                    {!employees.some((e) => e.id === appt.employee_id) && (
+                      <option value={appt.employee_id}>{masterName || 'Текущий мастер'} (архив)</option>
+                    )}
                     {employees.map((e) => (
                       <option key={e.id} value={e.id}>
                         {e.name}

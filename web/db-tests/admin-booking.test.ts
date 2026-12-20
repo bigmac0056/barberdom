@@ -4,13 +4,14 @@ import { ADIL, asRole, createDb, SERGEY, SHOP } from './db.ts'
 
 const OWNER = '10000000-0000-0000-0000-000000000001'
 const BARBER = '10000000-0000-0000-0000-000000000002' // Сергей
+const NON_STAFF = '10000000-0000-0000-0000-000000000003'
 let db: PGlite
 let haircut: string // 45 мин, 5000
 
 beforeEach(async () => {
   db = await createDb()
   await db.exec(`
-    insert into auth.users (id) values ('${OWNER}'), ('${BARBER}');
+    insert into auth.users (id) values ('${OWNER}'), ('${BARBER}'), ('${NON_STAFF}');
     insert into staff_users (user_id, shop_id, role, employee_id) values
       ('${OWNER}', '${SHOP}', 'owner', null),
       ('${BARBER}', '${SHOP}', 'barber', '${SERGEY}');
@@ -92,6 +93,15 @@ describe('admin_move_booking', () => {
     const id = await create(OWNER, ADIL, '2027-03-01 10:00+05')
     await db.query(`update appointments set status = 'cancelled' where id = $1`, [id])
     await expect(move(OWNER, id, '2027-03-01 11:00+05')).rejects.toThrow('NOT_BOOKED')
+  })
+})
+
+describe('права ручного бронирования', () => {
+  it('учётная запись без роли сотрудника не имеет права изменять расписание', async () => {
+    const id = await create(OWNER, ADIL, '2027-03-01 10:00+05')
+    await expect(create(NON_STAFF, ADIL, '2027-03-01 12:00+05')).rejects.toThrow('FORBIDDEN')
+    await expect(move(NON_STAFF, id, '2027-03-01 14:00+05')).rejects.toThrow('FORBIDDEN')
+    expect((await row(id)).s).toBe('10:00')
   })
 })
 

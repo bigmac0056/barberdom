@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
+import { useAuth } from './auth'
 import { dayRange } from './calendar'
 import { adminDb } from './client'
 
@@ -16,20 +17,25 @@ export type AdminAppointment = {
   reminder_sent_at: string | null
   employee_id: string
   out_of_schedule: boolean
+  client_name_snapshot: string | null
   service: { name_ru: string }
   client: { name: string; phone: string }
 }
 
-export type AdminEmployee = { id: string; name: string; sort_order: number }
+export const appointmentClientName = (a: { client_name_snapshot: string | null; client: { name: string } }) =>
+  a.client_name_snapshot ?? a.client.name
+
+export type AdminEmployee = { id: string; name: string; sort_order: number; is_active: boolean }
 
 export function useAdminEmployees() {
+  const { staff } = useAuth()
   return useQuery({
     queryKey: ['admin-employees'],
     queryFn: async (): Promise<AdminEmployee[]> => {
       const { data, error } = await adminDb
         .from('employees')
-        .select('id, name, sort_order')
-        .eq('is_active', true)
+        .select('id, name, sort_order, is_active')
+        .eq('shop_id', staff!.shop_id)
         .order('sort_order')
       if (error) throw error
       return data
@@ -38,7 +44,7 @@ export function useAdminEmployees() {
 }
 
 const APPOINTMENT_COLUMNS =
-  'id, starts_at, ends_at, status, price, comment, source, reminder_sent_at, employee_id, out_of_schedule, service:services(name_ru), client:clients(name, phone)'
+  'id, starts_at, ends_at, status, price, comment, source, reminder_sent_at, employee_id, out_of_schedule, client_name_snapshot, service:services(name_ru), client:clients(name, phone)'
 
 export function useDayAppointments(day: string) {
   const { from, to } = dayRange(day)
@@ -49,15 +55,35 @@ export function useDayAppointments(day: string) {
 export function useRangeAppointments(from: string, to: string, queryKey: unknown[] = ['admin-appointments', from, to]) {
   return useQuery({
     queryKey,
-    queryFn: async (): Promise<AdminAppointment[]> => {
+    queryFn: async ({ signal }): Promise<AdminAppointment[]> => {
       const { data, error } = await adminDb
         .from('appointments')
         .select(APPOINTMENT_COLUMNS)
         .gte('starts_at', from)
         .lt('starts_at', to)
         .order('starts_at')
+        .abortSignal(signal)
       if (error) throw error
       return data as unknown as AdminAppointment[]
+    },
+  })
+}
+
+export function useEmployeeUpcomingAppointments(employeeId: string) {
+  return useQuery({
+    queryKey: ['admin-appointments', 'employee-upcoming', employeeId],
+    queryFn: async ({ signal }): Promise<{ appointments: AdminAppointment[]; count: number }> => {
+      const { data, count, error } = await adminDb.from('appointments')
+        .select(APPOINTMENT_COLUMNS, { count: 'exact' })
+        .eq('employee_id', employeeId)
+        .eq('status', 'booked')
+        .gt('ends_at', new Date().toISOString())
+        .order('starts_at')
+        .limit(50)
+        .abortSignal(signal)
+      if (error) throw error
+      const appointments = data as unknown as AdminAppointment[]
+      return { appointments, count: count ?? appointments.length }
     },
   })
 }
@@ -71,26 +97,35 @@ export type FailedNotification = {
   created_at: string
   attempts: number
   last_error: string | null
-  appointment: { starts_at: string; client: { name: string; phone: string } }
+  appointment: { starts_at: string; client_name_snapshot: string | null; client: { name: string } }
 }
 
-/** Были ошибки и уже не отправится (5 попыток) или висит дольше 10 минут. До настройки бота попыток нет — пусто. */
+/** Не доставлено после 5 попыток или висит дольше 10 минут, включая остановленный обработчик. */
 export function useFailedNotifications(enabled: boolean) {
+  const { staff } = useAuth()
   return useQuery({
     queryKey: ['admin-notifications-failed'],
-    enabled,
+    enabled: enabled && staff !== null,
     refetchInterval: 60_000,
-    queryFn: async (): Promise<FailedNotification[]> => {
+    queryFn: async ({ signal }): Promise<FailedNotification[]> => {
+      const { data: configured, error: configError } = await adminDb.from('shops')
+        .select('id')
+        .eq('id', staff!.shop_id)
+        .not('telegram_chat_id', 'is', null)
+        .abortSignal(signal)
+        .maybeSingle()
+      if (configError) throw configError
+      if (!configured) return []
       const now = Date.now()
       const { data, error } = await adminDb
         .from('notifications')
-        .select('id, kind, created_at, attempts, last_error, appointment:appointments(starts_at, client:clients(name, phone))')
+        .select('id, kind, created_at, attempts, last_error, appointment:appointments(starts_at, client_name_snapshot, client:clients(name))')
         .is('sent_at', null)
-        .gte('attempts', 1)
         .gte('created_at', new Date(now - 7 * 86400_000).toISOString())
         .or(`attempts.gte.5,created_at.lt."${new Date(now - 10 * 60_000).toISOString()}"`)
         .order('created_at', { ascending: false })
         .limit(20)
+        .abortSignal(signal)
       if (error) throw error
       return data as unknown as FailedNotification[]
     },
@@ -118,8 +153,12 @@ type Patch = Partial<Pick<AdminAppointment, 'status' | 'comment' | 'reminder_sen
 export function useUpdateAppointment() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async ({ id, patch }: { id: string; patch: Patch }) => {
-      const { error, count } = await adminDb.from('appointments').update(patch, { count: 'exact' }).eq('id', id)
+    mutationFn: async ({
+      id, patch, expected,
+    }: { id: string; patch: Patch; expected?: Pick<AdminAppointment, 'starts_at' | 'employee_id'> }) => {
+      let query = adminDb.from('appointments').update(patch, { count: 'exact' }).eq('id', id)
+      if (expected) query = query.eq('starts_at', expected.starts_at).eq('employee_id', expected.employee_id).eq('status', 'booked')
+      const { error, count } = await query
       if (error) throw new Error(error.code === '23P01' ? 'SLOT_TAKEN' : error.message)
       if (count === 0) throw new Error('NO_ACCESS')
     },
@@ -153,6 +192,7 @@ export function rpcErrorText(message: string | undefined): string {
   if (message.includes('INVALID_INPUT')) return 'Проверьте имя, телефон и время.'
   if (message.includes('NOT_BOOKED')) return 'Перенести можно только активную запись.'
   if (message.includes('OVERLAP')) return 'Интервалы графика пересекаются — поправьте время.'
+  if (message.includes('EMPLOYEE_HAS_BOOKINGS')) return 'У мастера есть активные записи. Сначала перенесите или отмените их.'
   return 'Не удалось сохранить. Проверьте интернет.'
 }
 
@@ -164,12 +204,14 @@ function invalidateCalendar(qc: ReturnType<typeof useQueryClient>) {
 }
 
 export function useAdminServices() {
+  const { staff } = useAuth()
   return useQuery({
     queryKey: ['admin-services'],
     queryFn: async (): Promise<AdminService[]> => {
       const { data, error } = await adminDb
         .from('services')
         .select('id, name_ru, name_kz, duration_min, price, is_active, sort_order')
+        .eq('shop_id', staff!.shop_id)
         .order('sort_order')
       if (error) throw error
       return data
@@ -178,12 +220,14 @@ export function useAdminServices() {
 }
 
 export function useAdminEmployeesFull() {
+  const { staff } = useAuth()
   return useQuery({
     queryKey: ['admin-employees-full'],
     queryFn: async (): Promise<AdminEmployeeFull[]> => {
       const { data, error } = await adminDb
         .from('employees')
         .select('id, name, sort_order, is_active, employee_services(service_id)')
+        .eq('shop_id', staff!.shop_id)
         .order('sort_order')
       if (error) throw error
       return data.map(({ employee_services, ...e }) => ({
@@ -199,8 +243,8 @@ export function useClientByPhone(phoneE164: string | null) {
   return useQuery({
     queryKey: ['client-by-phone', phoneE164],
     enabled: phoneE164 !== null,
-    queryFn: async () => {
-      const { data, error } = await adminDb.from('clients').select('name').eq('phone', phoneE164!).maybeSingle()
+    queryFn: async ({ signal }) => {
+      const { data, error } = await adminDb.from('clients').select('name').eq('phone', phoneE164!).abortSignal(signal).maybeSingle()
       if (error) throw error
       return data as { name: string } | null
     },
@@ -249,14 +293,22 @@ export function useMoveBooking() {
   })
 }
 
-function invalidateCatalog(qc: ReturnType<typeof useQueryClient>) {
-  for (const key of ['admin-services', 'admin-employees', 'admin-employees-full', 'services', 'employees']) {
-    qc.invalidateQueries({ queryKey: [key] })
+function useInvalidateCatalog() {
+  const qc = useQueryClient()
+  const { publicCache } = useAuth()
+  return () => {
+    for (const key of ['admin-services', 'admin-employees', 'admin-employees-full', 'working-hours']) {
+      qc.invalidateQueries({ queryKey: [key] })
+    }
+    for (const key of ['services', 'employees', 'dates', 'slots']) {
+      publicCache.invalidateQueries({ queryKey: [key] })
+    }
+    invalidateCalendar(qc)
   }
 }
 
 export function useSaveService() {
-  const qc = useQueryClient()
+  const invalidate = useInvalidateCatalog()
   return useMutation({
     mutationFn: async (
       s: Omit<AdminService, 'id' | 'sort_order'> & {
@@ -275,12 +327,12 @@ export function useSaveService() {
         : await adminDb.from('services').insert({ ...row, sort_order: 100 })
       if (error) throw new Error(error.message)
     },
-    onSettled: () => invalidateCatalog(qc),
+    onSettled: invalidate,
   })
 }
 
 export function useCreateEmployee() {
-  const qc = useQueryClient()
+  const invalidate = useInvalidateCatalog()
   return useMutation({
     mutationFn: async (name: string) => {
       const { error } = await adminDb.rpc('admin_create_employee', {
@@ -288,23 +340,31 @@ export function useCreateEmployee() {
       })
       if (error) throw new Error(error.message)
     },
-    onSettled: () => invalidateCatalog(qc),
+    onSettled: invalidate,
   })
 }
 
 export function useUpdateEmployee() {
-  const qc = useQueryClient()
+  const invalidate = useInvalidateCatalog()
   return useMutation({
     mutationFn: async ({ id, patch }: { id: string; patch: { name?: string; is_active?: boolean } }) => {
-      const { error } = await adminDb.from('employees').update(patch).eq('id', id)
+      if (patch.is_active === false) {
+        const { error, count } = await adminDb.from('appointments')
+          .select('id', { count: 'exact', head: true })
+          .eq('employee_id', id).eq('status', 'booked').gt('ends_at', new Date().toISOString())
+        if (error || count === null) throw new Error(error?.message ?? 'NO_COUNT')
+        if (count > 0) throw new Error('EMPLOYEE_HAS_BOOKINGS')
+      }
+      const { error, count } = await adminDb.from('employees').update(patch, { count: 'exact' }).eq('id', id)
       if (error) throw new Error(error.message)
+      if (count === 0) throw new Error('FORBIDDEN')
     },
-    onSettled: () => invalidateCatalog(qc),
+    onSettled: invalidate,
   })
 }
 
 export function useToggleEmployeeService() {
-  const qc = useQueryClient()
+  const invalidate = useInvalidateCatalog()
   return useMutation({
     mutationFn: async ({ employeeId, serviceId, on }: { employeeId: string; serviceId: string; on: boolean }) => {
       const { error } = on
@@ -312,7 +372,7 @@ export function useToggleEmployeeService() {
         : await adminDb.from('employee_services').delete().eq('employee_id', employeeId).eq('service_id', serviceId)
       if (error) throw new Error(error.message)
     },
-    onSettled: () => invalidateCatalog(qc),
+    onSettled: invalidate,
   })
 }
 

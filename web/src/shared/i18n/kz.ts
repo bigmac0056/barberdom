@@ -19,6 +19,7 @@ export const kz: Record<DictKey, string> = {
   'booking.of': '/',
   'booking.minutes': 'мин',
   'booking.currency': '₸',
+  'booking.quoteVaries': 'Бағасы мен ұзақтығы шеберге байланысты.',
 
   'step.service': 'Қызметті таңдаңыз',
   'step.master': 'Шеберді таңдаңыз',
@@ -28,6 +29,7 @@ export const kz: Record<DictKey, string> = {
   'master.any': 'Кез келген шебер',
   'master.anyHint': 'Бос уақыт көбірек',
   'master.barber': 'Барбер',
+  'master.unavailable': 'Онлайн жазылуға бос шебер жоқ. Бізге қоңырау шалыңыз.',
 
   'time.today': 'Бүгін',
   'time.tomorrow': 'Ертең',

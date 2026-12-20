@@ -3,6 +3,7 @@ import { formatDayLong, formatInstant, formatTime } from '../../shared/lib/datet
 import { formatPhone, phoneDigits } from '../../shared/lib/phone'
 import { Skeleton } from '../../shared/ui/kit'
 import {
+  appointmentClientName,
   useAdminEmployees,
   useAppointmentsRealtime,
   useFailedNotifications,
@@ -25,7 +26,7 @@ function useNowIso() {
   return now
 }
 
-/** «Сегодня / Завтра»: кому напомнить о записи в WhatsApp. Отметка reminder_sent_at — после нажатия. */
+/** «Сегодня / Завтра»: открытие чата не означает отправку сообщения. */
 export function TodayPage() {
   const { staff, isManager } = useAuth()
   const today = currentShopDay()
@@ -37,43 +38,55 @@ export function TodayPage() {
   const failed = useFailedNotifications(isManager)
   const update = useUpdateAppointment()
   const [openId, setOpenId] = useState<string | null>(null)
+  const [reminderDrafts, setReminderDrafts] = useState<Record<string, string>>({})
   useAppointmentsRealtime()
 
   const masterName = (id: string) => employees.data?.find((e) => e.id === id)?.name ?? ''
-  const nowIso = useNowIso()
+  const nowMs = Date.parse(useNowIso())
+  const tomorrowStart = Date.parse(tomorrowFrom)
   // Мастер видит только свои записи (RLS), но на всякий случай фильтруем и тут
   const booked = (appts.data ?? []).filter(
-    (a) => a.status === 'booked' && a.ends_at > nowIso && (isManager || a.employee_id === staff?.employee_id),
+    (a) => a.status === 'booked' && Date.parse(a.ends_at) > nowMs && (isManager || a.employee_id === staff?.employee_id),
   )
   const groups: [string, string, AdminAppointment[]][] = [
-    ['Сегодня', today, booked.filter((a) => a.starts_at < tomorrowFrom)],
-    ['Завтра', tomorrow, booked.filter((a) => a.starts_at >= tomorrowFrom)],
+    ['Сегодня', today, booked.filter((a) => Date.parse(a.starts_at) < tomorrowStart)],
+    ['Завтра', tomorrow, booked.filter((a) => Date.parse(a.starts_at) >= tomorrowStart)],
   ]
   const open = appts.data?.find((a) => a.id === openId) ?? null
 
-  const remind = (a: AdminAppointment) =>
-    update.mutate({ id: a.id, patch: { reminder_sent_at: new Date().toISOString() } })
+  const occurrence = (a: AdminAppointment) => `${a.starts_at}/${a.employee_id}`
+  const markSent = (a: AdminAppointment) => update.mutate(
+    { id: a.id, patch: { reminder_sent_at: new Date().toISOString() }, expected: a },
+    { onSuccess: () => setReminderDrafts((drafts) => {
+      const rest = { ...drafts }
+      delete rest[a.id]
+      return rest
+    }) },
+  )
 
   return (
     <div className="space-y-6 pb-24">
       {failed.data && failed.data.length > 0 && (
         <section className="rounded-2xl border border-danger/50 bg-danger/10 p-4">
-          <p className="font-medium text-cream">⚠ Telegram не доставил уведомления: {failed.data.length}</p>
+          <p className="font-medium text-cream">⚠ Есть недоставленные уведомления Telegram</p>
           <p className="mt-1 text-xs text-muted">
-            Записи есть в календаре — проверьте их. Причина в последней строке; если бот удалён из группы — добавьте его
-            снова.
+            Записи есть в календаре. Ниже до 20 последних событий. Если уведомления остаются без попыток отправки,
+            проверьте, что обработчик Telegram запущен.
           </p>
           <ul className="mt-2 space-y-1 text-sm">
             {failed.data.map((n) => (
               <li key={n.id} className="text-cream">
-                {n.kind === 'new' ? 'Новая запись' : 'Отмена'}: {n.appointment.client.name},{' '}
+                {n.kind === 'new' ? 'Новая запись' : 'Отмена'}: {appointmentClientName(n.appointment)},{' '}
                 <span className="lining-nums">{formatInstant(n.appointment.starts_at, 'ru')}</span>
-                <span className="block text-xs text-muted">{n.last_error}</span>
+                <span className="block text-xs text-muted">
+                  {n.last_error ?? (n.attempts === 0 ? 'Нет попыток отправки' : 'Ожидает отправки')}
+                </span>
               </li>
             ))}
           </ul>
         </section>
       )}
+      {failed.isError && <p className="text-sm text-danger">Не удалось проверить уведомления Telegram.</p>}
 
       {appts.isLoading && <Skeleton rows={4} className="h-16" />}
       {appts.isError && (
@@ -86,9 +99,9 @@ export function TodayPage() {
         groups.map(([label, day, list]) => {
           const left = list.filter((a) => !a.reminder_sent_at).length
           return (
-            <section key={label}>
+            <section key={label} aria-labelledby={`reminders-${day}`}>
               <div className="mb-2 flex items-baseline justify-between gap-3">
-                <h2 className="font-display text-2xl text-cream">
+                <h2 id={`reminders-${day}`} className="font-display text-2xl text-cream">
                   {label} <span className="text-base text-muted first-letter:uppercase">{formatDayLong(day, 'ru')}</span>
                 </h2>
                 {list.length > 0 && (
@@ -101,8 +114,10 @@ export function TodayPage() {
               <ul className="space-y-2">
                 {list.map((a) => {
                   const master = masterName(a.employee_id)
+                  const name = appointmentClientName(a)
+                  const draftOpened = reminderDrafts[a.id] === occurrence(a)
                   const text = reminderText({
-                    clientName: a.client.name,
+                    clientName: name,
                     service: a.service.name_ru,
                     when: formatInstant(a.starts_at, 'ru'),
                     master,
@@ -118,11 +133,11 @@ export function TodayPage() {
                         type="button"
                         onClick={() => setOpenId(a.id)}
                         className="min-w-0 flex-1 text-left"
-                        aria-label={`Открыть запись: ${formatTime(a.starts_at)} ${a.client.name}`}
+                        aria-label={`Открыть запись: ${formatTime(a.starts_at)} ${name}`}
                       >
                         <p className="text-cream">
                           <span className="font-semibold text-gold-light lining-nums">{formatTime(a.starts_at)}</span>{' '}
-                          {a.client.name}
+                          {name}
                         </p>
                         <p className="truncate text-xs text-muted lining-nums">
                           {a.service.name_ru}
@@ -134,17 +149,29 @@ export function TodayPage() {
                           </p>
                         )}
                       </button>
-                      <a
-                        href={whatsappLink(a.client.phone, text)}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={() => remind(a)}
-                        className={`flex min-h-12 shrink-0 items-center rounded-2xl px-3 text-sm font-semibold ${
-                          a.reminder_sent_at ? 'border border-[#25D366] text-[#25D366]' : 'bg-[#25D366] text-ink'
-                        }`}
-                      >
-                        {a.reminder_sent_at ? 'Ещё раз' : 'Напомнить'}
-                      </a>
+                      <div className="flex shrink-0 flex-col gap-1">
+                        <a
+                          href={whatsappLink(a.client.phone, text)}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={() => setReminderDrafts((drafts) => ({ ...drafts, [a.id]: occurrence(a) }))}
+                          className={`flex min-h-12 items-center rounded-2xl px-3 text-sm font-semibold ${
+                            a.reminder_sent_at ? 'border border-[#25D366] text-[#25D366]' : 'bg-[#25D366] text-ink'
+                          }`}
+                        >
+                          {a.reminder_sent_at ? 'Открыть снова' : 'Открыть WhatsApp'}
+                        </a>
+                        {draftOpened && (
+                          <button
+                            type="button"
+                            disabled={update.isPending}
+                            onClick={() => markSent(a)}
+                            className="min-h-11 text-xs text-gold-light underline"
+                          >
+                            Отметить отправленным
+                          </button>
+                        )}
+                      </div>
                     </li>
                   )
                 })}
@@ -152,13 +179,17 @@ export function TodayPage() {
             </section>
           )
         })}
-      {update.isError && <p className="text-sm text-danger">Не удалось отметить напоминание. Проверьте интернет.</p>}
+      {update.isError && (
+        <p role="alert" className="text-sm text-danger">
+          Не удалось отметить напоминание. Проверьте, не изменилась ли запись, и попробуйте ещё раз.
+        </p>
+      )}
 
       {open && (
         <AppointmentSheet
           appt={open}
           masterName={masterName(open.employee_id)}
-          employees={(employees.data ?? []).filter((e) => isManager || e.id === staff?.employee_id)}
+          employees={(employees.data ?? []).filter((e) => e.is_active && (isManager || e.id === staff?.employee_id))}
           canReassign={isManager}
           onClose={() => setOpenId(null)}
         />

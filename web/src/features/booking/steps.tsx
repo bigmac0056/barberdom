@@ -11,9 +11,11 @@ import {
   useAvailableDates,
   useCreateBooking,
   useSlots,
+  type CreateBookingInput,
   type Employee,
   type Service,
 } from './api'
+import { quoteRange, serviceQuote } from './quote'
 import type { BookingParams, FlowNotice, useBookingParams } from './useBookingParams'
 
 type Update = ReturnType<typeof useBookingParams>['update']
@@ -21,22 +23,35 @@ type Update = ReturnType<typeof useBookingParams>['update']
 // ---------------------------------------------------------------------
 // Шаг 1 — услуга
 // ---------------------------------------------------------------------
-export function ServiceStep({ services, onPick }: { services: Service[]; onPick: (id: string) => void }) {
+export function ServiceStep({
+  services,
+  employees,
+  onPick,
+}: {
+  services: Service[]
+  employees: Employee[]
+  onPick: (id: string) => void
+}) {
   const { t, pick } = useI18n()
   if (services.length === 0) return <Notice>{t('state.empty')}</Notice>
+  const bookable = services.flatMap((service) => {
+    const quote = serviceQuote(service, employees)
+    return quote ? [{ service, quote }] : []
+  })
+  if (bookable.length === 0) return <Notice>{t('master.unavailable')}</Notice>
   return (
     <ul className="space-y-2">
-      {services.map((s) => (
+      {bookable.map(({ service: s, quote }) => (
         <li key={s.id}>
           <ChoiceCard onClick={() => onPick(s.id)} className="justify-between">
             <span>
               <span className="block font-medium text-cream">{pick(s, 'name')}</span>
               <span className="text-sm text-muted">
-                {s.duration_min} {t('booking.minutes')}
+                {quoteRange(quote.minDuration, quote.maxDuration)} {t('booking.minutes')}
               </span>
             </span>
             <span className="shrink-0 font-display text-lg text-gold-light lining-nums tabular-nums">
-              {formatPrice(s.price)} {t('booking.currency')}
+              {quoteRange(quote.minPrice, quote.maxPrice, formatPrice)} {t('booking.currency')}
             </span>
           </ChoiceCard>
         </li>
@@ -139,6 +154,7 @@ export function TimeStep({
               ref={active ? selectedChip : undefined}
               type="button"
               disabled={disabled}
+              aria-pressed={active}
               onClick={() => update({ d: d.day }, { replace: true })}
               className={`flex min-h-16 min-w-16 shrink-0 snap-start flex-col items-center justify-center rounded-2xl border px-2 transition-colors ${
                 active
@@ -189,7 +205,12 @@ const CONTACT_KEY = 'bd.contact'
 
 function loadContact(): { name: string; phone: string } {
   try {
-    return { name: '', phone: '', ...JSON.parse(localStorage.getItem(CONTACT_KEY) ?? '{}') }
+    const saved: unknown = JSON.parse(localStorage.getItem(CONTACT_KEY) ?? 'null')
+    if (!saved || typeof saved !== 'object') return { name: '', phone: '' }
+    return {
+      name: 'name' in saved && typeof saved.name === 'string' ? saved.name : '',
+      phone: 'phone' in saved && typeof saved.phone === 'string' ? saved.phone : '',
+    }
   } catch {
     return { name: '', phone: '' }
   }
@@ -212,24 +233,33 @@ export function ContactStep({
   const [comment, setComment] = useState('')
   const [honeypot, setHoneypot] = useState('')
   const create = useCreateBooking()
+  // Сохраняем ключ для повторной отправки тех же данных. Контакты не сохраняются ради ключа.
+  const attempt = useRef<{ payload: string; requestId: string }>(null)
 
   const canSubmit = name.trim().length > 0 && isPhoneComplete(phone) && !create.isPending
 
   function submit(e: FormEvent) {
     e.preventDefault()
     if (!canSubmit || honeypot) return
+    const input: Omit<CreateBookingInput, 'requestId'> = {
+      serviceId: params.serviceId!,
+      startsAt: params.startsAt!,
+      employeeId,
+      name: name.trim(),
+      phone: '+7' + phone,
+      comment: comment.trim(),
+    }
+    const payload = JSON.stringify(input)
+    if (attempt.current?.payload !== payload) attempt.current = { payload, requestId: crypto.randomUUID() }
     create.mutate(
-      {
-        serviceId: params.serviceId!,
-        startsAt: params.startsAt!,
-        employeeId,
-        name: name.trim(),
-        phone: '+7' + phone,
-        comment: comment.trim(),
-      },
+      { ...input, requestId: attempt.current.requestId },
       {
         onSuccess: (r) => {
-          localStorage.setItem(CONTACT_KEY, JSON.stringify({ name: name.trim(), phone }))
+          try {
+            localStorage.setItem(CONTACT_KEY, JSON.stringify({ name: input.name, phone }))
+          } catch {
+            // Автозаполнение необязательно: запись уже создана, подтверждение всё равно показываем.
+          }
           navigate(`/b/${r.cancel_token}?new=1`, { replace: true })
         },
         onError: (err) => {
