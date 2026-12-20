@@ -1,20 +1,25 @@
 import { useState, type FormEvent } from 'react'
+import { formatInstant } from '../../shared/lib/datetime'
 import { Avatar, PrimaryButton, Skeleton } from '../../shared/ui/kit'
 import {
+  appointmentClientName,
   rpcErrorText,
   useAdminEmployeesFull,
   useAdminServices,
   useCreateEmployee,
+  useAppointmentsRealtime,
+  useEmployeeUpcomingAppointments,
   useToggleEmployeeService,
   useUpdateEmployee,
   useWorkingHours,
   type AdminEmployeeFull,
 } from './api'
+import { AppointmentSheet } from './AppointmentSheet'
 import { summarize } from './schedule'
 import { ScheduleSheet, TimeOffSheet } from './ScheduleSheets'
 import { Field, Input, Sheet } from './ui'
 
-type Panel = 'main' | 'schedule' | 'timeoff'
+type Panel = 'main' | 'schedule' | 'timeoff' | 'appointments'
 
 function NewEmployeeForm({ onClose }: { onClose: () => void }) {
   const create = useCreateEmployee()
@@ -55,6 +60,7 @@ function EmployeeForm({
   onClose: () => void
 }) {
   const services = useAdminServices()
+  const upcoming = useEmployeeUpcomingAppointments(employee.id)
   const update = useUpdateEmployee()
   const toggle = useToggleEmployeeService()
   const [name, setName] = useState(employee.name)
@@ -90,6 +96,7 @@ function EmployeeForm({
             type="checkbox"
             className="size-5"
             checked={employee.is_active}
+            disabled={update.isPending || (employee.is_active && (!upcoming.data || upcoming.isError || upcoming.data.count > 0))}
             onChange={(e) =>
               update.mutate({
                 id: employee.id,
@@ -97,15 +104,31 @@ function EmployeeForm({
               })
             }
           />
-          Работает (виден клиентам и в календаре)
+          Доступен для новых записей
         </label>
         {!employee.is_active && (
           <p className="-mt-2 text-xs text-muted">
-            Мастер скрыт. Его старые записи сохраняются, новые к нему не создаются.
+            Мастер скрыт с сайта. Его записи остаются в архивных колонках календаря.
           </p>
         )}
 
         <div className="grid gap-2">
+          <button
+            type="button"
+            onClick={() => onPanel('appointments')}
+            className="min-h-14 rounded-2xl border border-line px-4 py-2 text-left hover:border-gold/60"
+          >
+            <span className="block font-medium text-cream">
+              Активные и будущие записи{upcoming.data ? ` · ${upcoming.data.count}` : ''}
+            </span>
+            <span className="text-xs text-muted">
+              {upcoming.isError
+                ? 'Не удалось проверить записи. Откройте список, чтобы попробовать снова.'
+                : upcoming.data?.count
+                  ? 'Перенесите или отмените их перед отключением мастера.'
+                  : 'Проверить записи перед отключением мастера'}
+            </span>
+          </button>
           <button
             type="button"
             onClick={() => onPanel('schedule')}
@@ -127,9 +150,7 @@ function EmployeeForm({
         <div>
           <p className="mb-2 text-sm font-medium text-cream">Какие услуги делает</p>
           <ul className="space-y-1">
-            {services.data
-              ?.filter((s) => s.is_active)
-              .map((s) => {
+            {services.data?.map((s) => {
                 const on = employee.service_ids.includes(s.id)
                 return (
                   <li key={s.id}>
@@ -147,7 +168,7 @@ function EmployeeForm({
                           })
                         }
                       />
-                      {s.name_ru}
+                      {s.name_ru}{!s.is_active ? ' · черновик' : ''}
                     </label>
                   </li>
                 )
@@ -160,9 +181,57 @@ function EmployeeForm({
   )
 }
 
+function EmployeeAppointments({
+  employee, masters, onClose,
+}: { employee: AdminEmployeeFull; masters: AdminEmployeeFull[]; onClose: () => void }) {
+  const query = useEmployeeUpcomingAppointments(employee.id)
+  const [opened, setOpened] = useState<string | null>(null)
+  const appointment = query.data?.appointments.find((a) => a.id === opened)
+  if (appointment) {
+    return (
+      <AppointmentSheet
+        key={appointment.id}
+        appt={appointment}
+        masterName={employee.name}
+        employees={masters.filter((e) => e.is_active)}
+        canReassign
+        onClose={() => setOpened(null)}
+      />
+    )
+  }
+  return (
+    <Sheet title={`Активные записи: ${employee.name}`} onClose={onClose}>
+      {query.isLoading && <Skeleton rows={3} />}
+      {query.isError && (
+        <p role="alert" className="text-sm text-danger">
+          Не удалось проверить записи. <button type="button" onClick={() => query.refetch()} className="underline">Повторить</button>
+        </p>
+      )}
+      {query.data?.count === 0 && <p className="text-sm text-muted">Активных записей нет.</p>}
+      {query.data && query.data.count > query.data.appointments.length && (
+        <p className="mb-2 text-sm text-muted">Первые {query.data.appointments.length} из {query.data.count}.</p>
+      )}
+      <ul className="space-y-2">
+        {query.data?.appointments.map((a) => (
+          <li key={a.id}>
+            <button
+              type="button"
+              onClick={() => setOpened(a.id)}
+              className="min-h-12 w-full rounded-xl border border-line px-3 py-2 text-left text-cream"
+            >
+              {formatInstant(a.starts_at, 'ru')} · {appointmentClientName(a)} · {a.service.name_ru}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Sheet>
+  )
+}
+
 export function EmployeesPage() {
   const employees = useAdminEmployeesFull()
   const hours = useWorkingHours()
+  useAppointmentsRealtime()
   const [adding, setAdding] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [panel, setPanel] = useState<Panel>('main')
@@ -223,6 +292,9 @@ export function EmployeesPage() {
         <ScheduleSheet employee={editing} hours={hoursOf(editing.id)} onClose={() => setPanel('main')} />
       )}
       {editing && panel === 'timeoff' && <TimeOffSheet employee={editing} onClose={() => setPanel('main')} />}
+      {editing && panel === 'appointments' && (
+        <EmployeeAppointments employee={editing} masters={employees.data ?? []} onClose={() => setPanel('main')} />
+      )}
     </div>
   )
 }

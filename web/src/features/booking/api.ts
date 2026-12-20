@@ -14,7 +14,13 @@ export type Employee = {
   id: string
   name: string
   photo_url: string | null
-  service_ids: string[]
+  services: EmployeeService[]
+}
+
+export type EmployeeService = {
+  service_id: string
+  price_override: number | null
+  duration_override_min: number | null
 }
 
 export type AvailableDay = { day: string; slots: number }
@@ -67,13 +73,13 @@ export function useEmployees() {
     queryFn: async (): Promise<Employee[]> => {
       const { data, error } = await db()
         .from('employees')
-        .select('id, name, photo_url, employee_services(service_id)')
+        .select('id, name, photo_url, employee_services(service_id, price_override, duration_override_min)')
         .eq('is_active', true)
         .order('sort_order')
       if (error) throw error
       return data.map(({ employee_services, ...e }) => ({
         ...e,
-        service_ids: (employee_services as { service_id: string }[]).map((s) => s.service_id),
+        services: employee_services as EmployeeService[],
       }))
     },
   })
@@ -119,6 +125,7 @@ export type CreateBookingInput = {
   name: string
   phone: string
   comment: string
+  requestId: string
 }
 
 export function useCreateBooking() {
@@ -132,6 +139,7 @@ export function useCreateBooking() {
         p_phone: input.phone,
         p_employee_id: input.employeeId,
         p_comment: input.comment || null,
+        p_request_id: input.requestId,
       })
       if (error) throw new BookingError(error.message)
       return data

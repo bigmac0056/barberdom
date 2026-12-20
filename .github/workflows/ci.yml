@@ -1,11 +1,14 @@
 # Проверки при каждом push и pull request: lint, типы, unit + SQL-тесты (PGlite), сборка, E2E (Playwright).
-# Сайт на Cloudflare собирается отдельно; красная галочка здесь — сигнал не выкладывать.
+# Cloudflare собирает main отдельно. Настройка обязательной проверки: docs/release-restore.md.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request: {}
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -16,6 +19,8 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v4
+      - name: Проверить сборку SQL для нового проекта
+        run: sh ../supabase/build-setup.sh --check
       - uses: actions/setup-node@v4
         with:
           node-version: 22

@@ -3,6 +3,7 @@ import { formatDayLong, formatTime } from '../../shared/lib/datetime'
 import { formatPrice } from '../../shared/lib/format'
 import { Skeleton } from '../../shared/ui/kit'
 import {
+  appointmentClientName,
   useAdminEmployees,
   useAppointmentsRealtime,
   useDayAppointments,
@@ -57,18 +58,18 @@ function Column({
   day: string
   nowMin: number | null
   onOpen: (a: AdminAppointment) => void
-  onEmpty: (time: string) => void
+  onEmpty?: (time: string) => void
 }) {
   return (
     <div
-      className="relative min-w-0 flex-1 cursor-copy border-l border-line/60"
+      className={`relative min-w-0 flex-1 border-l border-line/60 ${onEmpty ? 'cursor-copy' : ''}`}
       style={{ height: GRID_MINUTES * PX_PER_MIN }}
-      title="Нажмите на свободное время, чтобы записать клиента"
-      onClick={(e) => {
+      title={onEmpty ? 'Нажмите на свободное время, чтобы записать клиента' : undefined}
+      onClick={onEmpty ? (e) => {
         // клик по пустому месту колонки → новая запись на это время (кнопки записей его не пропускают)
         const y = e.clientY - e.currentTarget.getBoundingClientRect().top
         onEmpty(gridMinutesToTime(y / PX_PER_MIN))
-      }}
+      } : undefined}
     >
       {/* линии получаса */}
       {Array.from({ length: GRID_MINUTES / 30 }, (_, i) => (
@@ -105,14 +106,14 @@ function Column({
               e.stopPropagation()
               onOpen(a)
             }}
-            aria-label={`${formatTime(a.starts_at)} ${a.client.name}, ${a.service.name_ru}, ${employee.name}${warn ? ', вне графика' : ''}`}
+            aria-label={`${formatTime(a.starts_at)} ${appointmentClientName(a)}, ${a.service.name_ru}, ${employee.name}${warn ? ', вне графика' : ''}`}
             className={`absolute inset-x-1 z-20 overflow-hidden rounded-lg border-l-4 px-2 py-1 text-left text-xs leading-tight transition-opacity hover:opacity-90 ${STATUS_STYLE[a.status]} ${warn ? 'outline-2 outline-offset-[-2px] outline-danger outline-dashed' : ''}`}
             style={{ top: top + 1, height: height - 2 }}
           >
             <span className="font-semibold lining-nums">
               {formatTime(a.starts_at)}–{formatTime(a.ends_at)}
             </span>{' '}
-            <span className="font-medium">{a.client.name}</span>
+            <span className="font-medium">{appointmentClientName(a)}</span>
             {warn && <span className="block font-semibold text-danger">⚠ вне графика</span>}
             {height > 40 && <span className="block truncate opacity-80">{a.service.name_ru}</span>}
           </button>
@@ -136,18 +137,22 @@ export function CalendarPage() {
   useAppointmentsRealtime()
   const now = useNowTick()
 
-  // Мастер видит только свою колонку; админ — всех
+  // Неактивные мастера остаются видны в дни, когда у них есть записи.
+  // Добавлять новые записи можно только в активные колонки.
   const columns = useMemo(() => {
     const all = employees.data ?? []
-    return isManager ? all : all.filter((e) => e.id === staff?.employee_id)
-  }, [employees.data, isManager, staff])
+    const hasAppointments = new Set((appts.data ?? []).map((a) => a.employee_id))
+    return all.filter((e) => (isManager || e.id === staff?.employee_id) && (e.is_active || hasAppointments.has(e.id)))
+  }, [employees.data, appts.data, isManager, staff])
+  const bookableMasters = columns.filter((e) => e.is_active)
 
   const visible = (appts.data ?? []).filter((a) => showCancelled || a.status !== 'cancelled')
   const active = (appts.data ?? []).filter((a) => a.status !== 'cancelled')
   const revenue = active.filter((a) => a.status !== 'no_show').reduce((s, a) => s + a.price, 0)
   const isToday = day === currentShopDay(now)
   const nowMin = isToday ? minutesFromGridStart(now.toISOString(), day) : null
-  const selectedMobile = mobileMaster ?? columns[0]?.id ?? null
+  const selectedMobile = columns.find((e) => e.id === mobileMaster)?.id ?? columns[0]?.id ?? null
+  const selectedForNew = bookableMasters.find((e) => e.id === selectedMobile)?.id ?? bookableMasters[0]?.id ?? null
   const open = appts.data?.find((a) => a.id === openId) ?? null
 
   return (
@@ -207,7 +212,7 @@ export function CalendarPage() {
                     selectedMobile === e.id ? 'bg-gold text-ink' : 'border border-line text-cream'
                   }`}
                 >
-                  {e.name} · {n}
+                  {e.name}{!e.is_active ? ' (архив)' : ''} · {n}
                 </button>
               )
             })}
@@ -235,7 +240,7 @@ export function CalendarPage() {
           <div className="hidden pl-12 md:flex">
             {columns.map((e) => (
               <div key={e.id} className="flex-1 py-2 text-center font-medium text-gold-light">
-                {e.name}
+                  {e.name}{!e.is_active ? ' (архив)' : ''}
               </div>
             ))}
           </div>
@@ -261,7 +266,7 @@ export function CalendarPage() {
                   day={day}
                   nowMin={nowMin}
                   onOpen={(a) => setOpenId(a.id)}
-                  onEmpty={(time) => setNewPreset({ employeeId: e.id, time })}
+                  onEmpty={e.is_active ? (time) => setNewPreset({ employeeId: e.id, time }) : undefined}
                 />
               </div>
             ))}
@@ -270,25 +275,25 @@ export function CalendarPage() {
         </div>
       )}
 
-      {columns.length > 0 && (
+      {bookableMasters.length > 0 && (
         <button
           type="button"
-          onClick={() => setNewPreset({ employeeId: selectedMobile, time: null })}
+          onClick={() => setNewPreset({ employeeId: selectedForNew, time: null })}
           className="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 min-h-14 rounded-full bg-gold px-6 text-lg font-semibold text-ink shadow-xl shadow-black/50"
         >
           + Запись
         </button>
       )}
 
-      {newPreset && (
-        <NewBookingSheet day={day} preset={newPreset} employees={columns} onClose={() => setNewPreset(null)} />
+      {newPreset && bookableMasters.length > 0 && (
+        <NewBookingSheet day={day} preset={newPreset} employees={bookableMasters} onClose={() => setNewPreset(null)} />
       )}
 
       {open && (
         <AppointmentSheet
           appt={open}
           masterName={employees.data?.find((e) => e.id === open.employee_id)?.name ?? ''}
-          employees={columns}
+          employees={bookableMasters}
           canReassign={isManager}
           onClose={() => setOpenId(null)}
         />

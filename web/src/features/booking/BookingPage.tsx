@@ -6,6 +6,7 @@ import { supabase } from '../../shared/lib/supabase'
 import { Notice } from '../../shared/ui/Layout'
 import { Skeleton } from '../../shared/ui/kit'
 import { useEmployees, useServices, type Employee, type Service } from './api'
+import { mastersForService, quoteRange, serviceQuote } from './quote'
 import { ContactStep, MasterStep, ServiceStep, TimeStep } from './steps'
 import { STEPS, useBookingParams, type BookingParams } from './useBookingParams'
 
@@ -52,23 +53,32 @@ function Summary({
   params,
   service,
   employee,
+  masters,
 }: {
   params: BookingParams
   service: Service
   employee: Employee | null
+  masters: Employee[]
 }) {
   const { t, pick, lang } = useI18n()
+  const quote = serviceQuote(service, employee ? [employee] : masters)
+  if (!quote) return null
+  const variesByMaster = !employee && (quote.minPrice !== quote.maxPrice || quote.minDuration !== quote.maxDuration)
   return (
     <div className="mb-5 rounded-2xl border border-line bg-coal/60 px-4 py-3 text-sm">
       <div className="flex items-baseline justify-between gap-3">
         <span className="font-medium text-cream">{pick(service, 'name')}</span>
         <span className="shrink-0 font-display text-gold-light lining-nums">
-          {formatPrice(service.price)} {t('booking.currency')}
+          {quoteRange(quote.minPrice, quote.maxPrice, formatPrice)} {t('booking.currency')}
         </span>
       </div>
       <p className="mt-0.5 text-muted">
-        {employee ? employee.name : t('master.any')} · {service.duration_min} {t('booking.minutes')}
+        {employee ? employee.name : t('master.any')} · {quoteRange(quote.minDuration, quote.maxDuration)}{' '}
+        {t('booking.minutes')}
       </p>
+      {variesByMaster && (
+        <p className="mt-1 text-xs text-muted">{t('booking.quoteVaries')}</p>
+      )}
       {params.startsAt && (
         <p className="mt-1 font-medium text-gold-light first-letter:uppercase">{formatInstant(params.startsAt, lang)}</p>
       )}
@@ -83,16 +93,17 @@ export function BookingPage() {
   const { params, step, update, back, notice } = useBookingParams()
 
   const service = services.data?.find((s) => s.id === params.serviceId) ?? null
-  const masters = (employees.data ?? []).filter((e) => params.serviceId && e.service_ids.includes(params.serviceId))
+  const masters = mastersForService(employees.data ?? [], params.serviceId)
+  const onlyMasterId = masters.length === 1 ? masters[0].id : null
   const employee = masters.find((e) => e.id === params.master) ?? null
   const employeeId = params.master === 'any' ? null : (employee?.id ?? null)
 
   // Если услугу делает только один мастер — шаг выбора мастера пропускаем
   useEffect(() => {
-    if (step === 'master' && employees.data && masters.length === 1) {
-      update({ m: masters[0].id }, { replace: true })
+    if (step === 'master' && onlyMasterId) {
+      update({ m: onlyMasterId, d: null, t: null }, { replace: true })
     }
-  }, [step, employees.data, masters, update])
+  }, [step, onlyMasterId, update])
 
   // Шаг наверх при смене шага (на телефоне список мог быть прокручен)
   useEffect(() => {
@@ -110,14 +121,15 @@ export function BookingPage() {
     )
   }
 
-  // Ссылка с неизвестной услугой/мастером → начинаем с выбора услуги
-  const brokenLink = (params.serviceId && !service) || (step !== 'master' && params.master && params.master !== 'any' && !employee)
+  // Ссылка с неизвестной услугой/мастером → начинаем с выбора услуги.
+  const brokenLink = (params.serviceId && !service) || (params.master && params.master !== 'any' && !employee)
+  const pickService = (id: string) => update({ s: id, m: null, d: null, t: null })
   if (brokenLink) {
     return (
       <>
         <Hero />
         <h2 className="mb-3 font-display text-xl text-gold-light">{t('step.service')}</h2>
-        <ServiceStep services={services.data!} onPick={(id) => update({ s: id, m: null, d: null, t: null })} />
+        <ServiceStep services={services.data!} employees={employees.data!} onPick={pickService} />
       </>
     )
   }
@@ -126,18 +138,25 @@ export function BookingPage() {
 
   return (
     <div>
-      {step === 'service' ? <Hero /> : <Progress index={index} onBack={back} />}
+      {step === 'service' ? <Hero /> : <Progress index={index} onBack={() => back(onlyMasterId !== null)} />}
 
       <h2 className="mb-3 font-display text-2xl text-gold-light">{t(`step.${step}`)}</h2>
 
       {(step === 'time' || step === 'contacts') && service && (
-        <Summary params={params} service={service} employee={employee} />
+        <Summary params={params} service={service} employee={employee} masters={masters} />
       )}
 
-      {step === 'service' && <ServiceStep services={services.data!} onPick={(id) => update({ s: id })} />}
-      {step === 'master' && <MasterStep employees={masters} onPick={(id) => update({ m: id })} />}
-      {step === 'time' && <TimeStep params={params} employeeId={employeeId} update={update} notice={notice} />}
-      {step === 'contacts' && <ContactStep params={params} employeeId={employeeId} update={update} />}
+      {step === 'service' && <ServiceStep services={services.data!} employees={employees.data!} onPick={pickService} />}
+      {step !== 'service' && masters.length === 0 && <Notice>{t('master.unavailable')}</Notice>}
+      {step === 'master' && masters.length > 0 && (
+        <MasterStep employees={masters} onPick={(id) => update({ m: id, d: null, t: null })} />
+      )}
+      {step === 'time' && masters.length > 0 && (
+        <TimeStep params={params} employeeId={employeeId} update={update} notice={notice} />
+      )}
+      {step === 'contacts' && masters.length > 0 && (
+        <ContactStep params={params} employeeId={employeeId} update={update} />
+      )}
     </div>
   )
 }

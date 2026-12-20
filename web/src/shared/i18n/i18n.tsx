@@ -8,8 +8,12 @@ const dictionaries: Record<Lang, Record<DictKey, string>> = { ru, kz }
 const STORAGE_KEY = 'bd.lang'
 
 function initialLang(): Lang {
-  const saved = localStorage.getItem(STORAGE_KEY)
-  if (saved === 'ru' || saved === 'kz') return saved
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY)
+    if (saved === 'ru' || saved === 'kz') return saved
+  } catch {
+    // Если браузер блокирует хранилище, сайт остаётся доступным.
+  }
   return navigator.language.toLowerCase().startsWith('kk') ? 'kz' : 'ru'
 }
 
@@ -31,8 +35,12 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, [lang])
 
   const setLang = useCallback((next: Lang) => {
-    localStorage.setItem(STORAGE_KEY, next)
     setLangState(next)
+    try {
+      localStorage.setItem(STORAGE_KEY, next)
+    } catch {
+      // Переключение работает хотя бы до перезагрузки.
+    }
   }, [])
 
   const value = useMemo<I18nValue>(

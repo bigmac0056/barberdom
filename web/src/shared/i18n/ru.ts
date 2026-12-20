@@ -16,6 +16,7 @@ export const ru = {
   'booking.of': 'из',
   'booking.minutes': 'мин',
   'booking.currency': '₸',
+  'booking.quoteVaries': 'Стоимость и длительность зависят от мастера.',
 
   'step.service': 'Выберите услугу',
   'step.master': 'Выберите мастера',
@@ -25,6 +26,7 @@ export const ru = {
   'master.any': 'Любой мастер',
   'master.anyHint': 'Больше свободного времени',
   'master.barber': 'Барбер',
+  'master.unavailable': 'Нет мастеров для онлайн-записи. Позвоните нам.',
 
   'time.today': 'Сегодня',
   'time.tomorrow': 'Завтра',

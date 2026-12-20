@@ -26,14 +26,14 @@ Cloudflare → Workers & Pages → Create application → From Git repository �
 - Deploy command: `npx wrangler deploy` (настройки в `web/wrangler.jsonc`, SPA-режим)
 - Build variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `NODE_VERSION=22`
 
-Каждый push в `main` обновляет сайт сам.
+Каждый push в `main` обновляет сайт сам. Требуйте зелёный CI до merge, а миграции применяйте до выкладки фронта. См. [порядок релиза и восстановления](docs/release-restore.md).
 
 ## Telegram-уведомления
 Новая онлайн-запись / отмена клиентом → сообщение в Telegram-группу салона с кнопкой «Написать в WhatsApp».
 Настройка один раз — по шагам в `supabase/telegram-setup.sql` (бот в @BotFather, chat_id группы, Edge Function `notify-telegram` без Verify JWT, секреты `TELEGRAM_BOT_TOKEN` и `NOTIFY_SECRET`, pg_cron раз в минуту).
 
 ## Автозадачи GitHub (работают на серверах GitHub, компьютер не нужен)
-- `.github/workflows/ci.yml` — на каждый push: lint, типы, тесты, сборка, E2E. Красный — не выкладывать.
+- `.github/workflows/ci.yml` — на push в `main` и на PR: lint, типы, тесты, сборка, E2E. Красный — не выкладывать.
 - `.github/workflows/uptime.yml` — каждые 15 минут сайт и база отвечают; если нет — письмо от GitHub. Если 60 дней не было коммитов, GitHub отключает расписание — включить снова во вкладке Actions.
 - `.github/workflows/keepalive.yml` — каждый день запрос к базе, чтобы Supabase Free не уходил на паузу.
 - `.github/workflows/backup.yml` — каждую ночь копия базы (`pg_dump`, схема `public`), зашифрованная паролем; хранится 30 дней во вкладке Actions → Supabase backup → запуск → Artifacts.
@@ -46,5 +46,4 @@ Cloudflare → Workers & Pages → Create application → From Git repository �
 | `SUPABASE_DB_URL` | Supabase → Connect → **Session pooler** (URI), пароль БД вписать вместо `[YOUR-PASSWORD]` |
 | `BACKUP_PASSPHRASE` | любой длинный пароль; хранить отдельно — без него копию не открыть |
 
-Восстановление: `gpg --decrypt backup-ДАТА.sql.gz.gpg | gunzip > backup.sql`, затем выполнить в новом проекте.
-Учётки сотрудников (схема `auth`) в копию не входят — их заново создать и выдать доступ через `supabase/admin-setup.sql`.
+Не импортируйте дамп поверх рабочего проекта. См. [что входит в бэкап и как провести репетицию восстановления](docs/release-restore.md#репетиция-восстановления).

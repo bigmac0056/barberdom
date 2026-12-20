@@ -47,10 +47,10 @@ export function useBookingParams() {
     [setSp],
   )
 
-  const back = useCallback(() => {
+  const back = useCallback((skipMaster: boolean) => {
     if (step === 'contacts') update({ t: null })
-    else if (step === 'time') update({ m: null, d: null })
-    else if (step === 'master') update({ s: null })
+    else if (step === 'time' && !skipMaster) update({ m: null, d: null, t: null })
+    else if (step === 'master' || step === 'time') update({ s: null, m: null, d: null, t: null })
   }, [step, update])
 
   const notice = ((location.state as { notice?: FlowNotice } | null)?.notice ?? null) as FlowNotice

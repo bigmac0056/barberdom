@@ -14,6 +14,7 @@ const EMPLOYEES = [
   { id: 'emp-sergey', name: 'Сергей', photo_url: null, sort_order: 1, is_active: true },
 ]
 const OWNER_ID = 'user-owner'
+const BARBER_ID = 'user-barber'
 
 /** 'YYYY-MM-DD' рабочего дня салона (UTC+5; до 06:00 — ещё вчерашняя смена) */
 export function shopDay(offsetDays = 0, now = new Date()) {
@@ -41,6 +42,7 @@ type Appointment = {
 
 export class FakeBackend {
   appointments: Appointment[] = []
+  telegramConfigured = false
   /** Время (ISO), которое «уже занял кто-то другой» — create_booking ответит SLOT_TAKEN */
   takenByOthers = new Set<string>()
   calls: { method: string; path: string; body: unknown }[] = []
@@ -72,6 +74,7 @@ export class FakeBackend {
   async install(page: Page) {
     // wa.me и прочие внешние ссылки в тестах не открываем
     await page.context().route('https://wa.me/**', (r) => r.fulfill({ status: 200, body: 'wa.me' }))
+    await page.context().route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (r) => r.abort())
     await page.route(`${FAKE_SUPABASE}/**`, (route) => this.handle(route))
   }
 
@@ -123,14 +126,16 @@ export class FakeBackend {
     // ---- Auth (вход в админку) ----
     if (path === '/auth/v1/token') {
       if (body?.password !== 'test-password') return json({ error: 'invalid_grant', error_description: 'Invalid login credentials', code: 'invalid_credentials', msg: 'Invalid login credentials' }, 400)
-      const user = { id: OWNER_ID, aud: 'authenticated', role: 'authenticated', email: body.email, app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' }
-      const payload = Buffer.from(JSON.stringify({ sub: OWNER_ID, exp: Math.floor(Date.now() / 1000) + 3600, role: 'authenticated' })).toString('base64url')
+      const id = body.email === 'barber@example.com' ? BARBER_ID : OWNER_ID
+      const user = { id, aud: 'authenticated', role: 'authenticated', email: body.email, app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' }
+      const payload = Buffer.from(JSON.stringify({ sub: id, exp: Math.floor(Date.now() / 1000) + 3600, role: 'authenticated' })).toString('base64url')
       return json({ access_token: `e30.${payload}.sig`, token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'refresh', user })
     }
     if (path === '/auth/v1/user') return json({ id: OWNER_ID, aud: 'authenticated', role: 'authenticated', email: 'owner@example.com' })
     if (path === '/auth/v1/logout') return route.fulfill({ status: 204 })
 
     // ---- Публичные справочники ----
+    if (path === '/rest/v1/shops') return rows(this.telegramConfigured ? [{ id: 'shop' }] : [])
     if (path === '/rest/v1/services') return rows(SERVICES)
     if (path === '/rest/v1/employees') {
       return rows(EMPLOYEES.map((e) => ({ ...e, employee_services: SERVICES.map((s) => ({ service_id: s.id })) })))
@@ -169,6 +174,9 @@ export class FakeBackend {
 
     // ---- Админка ----
     if (path === '/rest/v1/staff_users') {
+      if (eq('user_id') === BARBER_ID) {
+        return rows([{ user_id: BARBER_ID, shop_id: 'shop', role: 'barber', employee_id: 'emp-adil', employee: { name: 'Адиль' } }])
+      }
       return rows([{ user_id: OWNER_ID, shop_id: 'shop', role: 'owner', employee_id: null, employee: null }])
     }
     if (path === '/rest/v1/appointments' && req.method() === 'GET') {

@@ -17,7 +17,7 @@ const ROLE_LABEL = {
 } as const
 
 function Shell() {
-  const { session, loading, staff, staffLoading, isManager, signOut } = useAuth()
+  const { session, loading, staff, staffLoading, staffError, isManager, signOut } = useAuth()
 
   if (loading || (session && staffLoading)) {
     return (
@@ -31,7 +31,11 @@ function Shell() {
   if (!staff) {
     return (
       <div className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-4 px-4 text-center">
-        <p className="text-cream">У этого аккаунта нет доступа к админке BarberDom.</p>
+        <p className="text-cream">
+          {staffError
+            ? 'Не удалось проверить доступ. Проверьте интернет и обновите страницу.'
+            : 'У этого аккаунта нет доступа к админке BarberDom.'}
+        </p>
         <button type="button" onClick={signOut} className="text-gold-light underline underline-offset-4">
           Выйти
         </button>

@@ -54,7 +54,6 @@ export function ManagePage() {
       title: `${SHOP.name}: ${serviceName}`,
       location: `${t('shop.city')}, ${t('shop.address')}`,
       description: `${t('manage.master')}: ${b.employee_name}. ${t('shop.payOnSite')}. ${SHOP.phoneDisplay}`,
-      url: window.location.origin + window.location.pathname,
     })
     downloadIcs('barberdom.ics', ics)
   }
